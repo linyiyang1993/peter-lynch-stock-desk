@@ -39,7 +39,7 @@ py -3 -m venv .venv
 | Lynch 怎么判断增长空间或周期复苏 | 16 条教学笔记中有 4 条直接依据 Lynch 访谈。另有 10 条解释通用财务概念，2 条解释本项目方法。聊天索引收录这些笔记的文字。 | [阅读语料](data/lynch_notes.jsonl) · [来源与适用范围](data/SOURCES.md) |
 | 为什么股票进入多头或空头候选 | 本次组合里的销售收益率、资产回报率、营业利润率和四簇 K-means。按簇中心得分排序，极端并列时该方向留空。 | [筛选实现](market.py) |
 
-股票分组是课堂横截面分析，只有一份快照，无法据此计算历史交易收益。Lynch 原著全文、个人持仓成本和 Buffett 股东信都不在问答语料里。参考的 Buffett 仓库用于学习检索、生成和评估的组织方式。[课程参考工程](https://github.com/trivikram-bhavesh-budhabhatti/CSYE7380/tree/dc8b055c2c8d3c67d1d4a09523ccfee0d71a2b26)
+股票分组是课堂横截面分析，只有一份快照，无法据此计算历史交易收益。Lynch 原著全文、个人持仓成本和 Buffett 股东信都不在问答语料里。
 
 问 `What price did Peter Lynch pay for AAPL?` 时，公司的快照股价无法证明 Lynch 有过这笔交易。问 `How does Buffett use PEG?` 时，通用的 PEG 释义也无法证明 Buffett 的看法。新版在这两种情况下会说明缺少对应材料。检查依赖词汇匹配，陌生的同义表述也可能被保守拒答。
 
@@ -47,7 +47,7 @@ py -3 -m venv .venv
 
 [AnswerHarness](answer_harness.py) 检查当次股票范围、日期、字段、单位、来源和回答所需的证据。启用 Ollama 时，模型选取证据句，harness 决定发布、回退或说明资料不足。UI 会显示实际模式和所引证据。
 
-本项目借鉴了 Assignment 4 正式候选 9（rev561）的数值与出处绑定，以及 Assignment 5 A 线 `g3-freeze-1207c`（`c3c6e74b0d42`）和 B 线 v25（`e205221251a2`）的日期范围与发布校验。以下命令使用刚刚安装依赖的虚拟环境中的 Python。
+以下命令使用刚刚安装依赖的虚拟环境中的 Python。
 
 ```bash
 python -m unittest -v test_market test_assistant test_ui

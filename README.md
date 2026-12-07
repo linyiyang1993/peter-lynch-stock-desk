@@ -60,7 +60,7 @@ DEMOC,2025-12-31,Classroom fixture,15,18,0.03,0.06
 DEMOD,2025-12-31,Classroom fixture,50,25,0.16,0.28
 ```
 
-The reading index contains 16 authored notes. Four are based directly on interviews with Peter Lynch, ten explain general finance concepts, and two cover this project’s screen. The linked Buffett project is a software reference. [Source register and coverage](data/SOURCES.md)
+The reading index contains 16 authored notes. Four are based directly on interviews with Peter Lynch, ten explain general finance concepts, and two cover this project’s screen. [Source register and coverage](data/SOURCES.md)
 
 ## How the screen and chat work
 
@@ -72,10 +72,6 @@ The reading index contains 16 authored notes. Four are based directly on intervi
 | Interface | JupyterLab and ipywidgets connect the portfolio and the chat. pandas and scikit-learn provide the table transformations and clustering. The answer panel exposes the source passages and decision trace. [Dashboard](ui.py) |
 
 The value axis measures sales yield. A stock-specific PEG would require an earnings multiple and a matching growth estimate. Four distinct eligible value–quality points are required to form clusters. A tie at an extreme leaves that side empty. Sector differences and the choice of peers affect the rankings. One snapshot supports a cross-sectional screen and cannot establish historical returns.
-
-### Design provenance
-
-The course's Buffett project illustrates separate retrieval, generation and evaluation stages. This desk also adapts three contracts from previously frozen financial RAG systems. Assignment 4 candidate 09, rev561 (fingerprint `eb242fe58f78`, archive SHA-256 prefix `0d43d7fe8301`), motivated binding each number to its source before publication. Assignment 5's `g3-freeze-1207c` (`c3c6e74b0d42`) informed entity, period and unit handling. Its direct descendant, B-line v25 (`e205221251a2`), informed the restricted evidence packet supplied to the model. [Course reference at the inspected revision](https://github.com/trivikram-bhavesh-budhabhatti/CSYE7380/tree/dc8b055c2c8d3c67d1d4a09523ccfee0d71a2b26)
 
 ### What evidence can answer
 

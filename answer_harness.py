@@ -173,6 +173,21 @@ def symbols_in(question, universe):
     return sorted(symbols), sorted(unknown)
 
 
+def workbook_is_desk_question(question, symbols):
+    """The active run owns dashboard claims, selected-company facts and live quotes."""
+    if re.search(r"\b(dashboard|this desk|this screen|this selection|our portfolio|my portfolio|"
+                 r"selected stocks|selected portfolio|current portfolio)\b", question):
+        return True
+    if re.search(r"\b(today|latest|live|right now)\b", question) and re.search(
+            r"\b(price|quote|margin|return|ratio|field|value)\b", question):
+        return True
+    # Historical company illustrations may be explicitly anchored to an investor.
+    if symbols and "lynch" not in question and re.search(
+            r"\b(price|quote|margin|ratio|yield|revenue|roe|roa|screen|long|short)\b", question):
+        return True
+    return False
+
+
 @dataclass(frozen=True)
 class Evidence:
     id: str
@@ -226,8 +241,9 @@ class EvidencePacket:
 class AnswerHarness:
     """Validate tool proposals against the selected snapshot, then authorize publication."""
 
-    def __init__(self, index):
+    def __init__(self, index, workbook=None):
         self.index = index
+        self.workbook = workbook
         self.catalog = index.catalog
         self.topics = {n["id"]: (tuple(normal(a) for a in n["aliases"]),
                                  frozenset(normal(" ".join([n["title"], *n["aliases"]])).split()))
@@ -310,6 +326,55 @@ class AnswerHarness:
             trace.update(decision="abstained", reason=message)
             return {"mode": "abstained", "text": message, "sources": [], "trace": trace}
 
+        def release(documents):
+            try:
+                packet = EvidencePacket.from_records(documents)
+            except (TypeError, ValueError) as exc:
+                return abstain(f"Could not bind an evidence packet. {exc}")
+            trace["retrieved_ids"] = [doc.id for doc in packet.records]
+            trace["required_positions"] = list(packet.required_positions)
+            trace["packet_sha256"] = sha256(json.dumps([asdict(doc) for doc in packet.records],
+                                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            offline = {"sentences": list(range(1, len(packet.pieces) + 1))}
+            if model:
+                try:
+                    candidate = propose(model, question, packet)
+                    if observer is not None:
+                        observer(packet, deepcopy(candidate))
+                    trace.update(decision="accepted", reason="Model plan covers the required evidence.")
+                    return self.publish(packet, candidate, "ollama", trace)
+                except (ValueError, KeyError, TypeError, OSError, HTTPException) as exc:
+                    message = f"{type(exc).__name__}: {str(exc) or 'local generation unavailable'}"
+                    trace.update(decision="fallback", reason=message, fallback_reason=message)
+                    return self.publish(packet, offline, "extractive-fallback", trace)
+            trace.update(decision="accepted", reason="Published eligible source evidence.")
+            return self.publish(packet, offline, "extractive", trace)
+
+        if self.workbook is not None:
+            trace["workbook_sha256"] = self.workbook.digest
+            trace["workbook_rows"] = []
+            trace["workbook_match"] = "none"
+            match = self.workbook.find(question)
+            if match:
+                trace["workbook_rows"] = [row.id for row in match.records]
+                trace["workbook_match"] = match.kind
+                if workbook_is_desk_question(q, symbols):
+                    trace["workbook_match"] = "desk_scope"
+                    # The course sometimes describes a different dashboard.
+                    # Continue through the normal snapshot scope/date/metric checks.
+                elif match.kind == "ambiguous":
+                    trace["retriever"] = "Course workbook question index"
+                    locations = ", ".join(row.source.rsplit(" · ", 1)[-1] for row in match.records[:5])
+                    return abstain("The matching workbook rows give different answers. Compare " + locations + ".")
+                else:
+                    # Verify the retrieval result against this immutable workbook before
+                    # presenting the answer. A workbook row is one complete cited unit.
+                    trace["retriever"] = "Course workbook question index"
+                    row = match.records[0]
+                    if self.workbook.catalog.get(row.id) != row:
+                        return abstain("The retrieved row does not match the loaded workbook.")
+                    return release([row])
+
         if not question:
             return abstain("Enter a question about a selected company or a financial concept.")
         missing = [s for s in symbols if s not in rows] + unknown
@@ -360,25 +425,4 @@ class AnswerHarness:
             trace["scope_gap"] = "unsupported_subject_or_attribution"
             return abstain("The available passages and snapshot do not document that specific claim. "
                            "I need a source that covers the requested subject and attribution.")
-        try:
-            packet = EvidencePacket.from_records([*facts, *notes])
-        except (TypeError, ValueError) as exc:
-            return abstain(f"Could not bind an evidence packet. {exc}")
-        trace["retrieved_ids"] = [doc.id for doc in packet.records]
-        trace["required_positions"] = list(packet.required_positions)
-        trace["packet_sha256"] = sha256(json.dumps([asdict(doc) for doc in packet.records],
-                                                 sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        offline = {"sentences": list(range(1, len(packet.pieces) + 1))}
-        if model:
-            try:
-                candidate = propose(model, question, packet)
-                if observer is not None:
-                    observer(packet, deepcopy(candidate))
-                trace.update(decision="accepted", reason="Model plan covers the required evidence.")
-                return self.publish(packet, candidate, "ollama", trace)
-            except (ValueError, KeyError, TypeError, OSError, HTTPException) as exc:
-                message = f"{type(exc).__name__}: {str(exc) or 'local generation unavailable'}"
-                trace.update(decision="fallback", reason=message, fallback_reason=message)
-                return self.publish(packet, offline, "extractive-fallback", trace)
-        trace.update(decision="accepted", reason="Published eligible source evidence.")
-        return self.publish(packet, offline, "extractive", trace)
+        return release([*facts, *notes])

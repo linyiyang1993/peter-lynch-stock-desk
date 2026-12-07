@@ -2,6 +2,10 @@
 
 The notebook includes all 16 short teaching notes and the course stock snapshot. For a question about a company, the analyst reads the active portfolio. For a question about an investment concept, it searches the note text and aliases. **Evidence** under an answer shows the passage or stock record the analyst used. The hyperlinks in those records let a reader consult the original publications. Full interviews, web articles and live market data are outside the bundled search corpus. [Reading records](lynch_notes.jsonl) · [Course data](course_snapshot.csv)
 
+## Course Q&A workbook
+
+The course workbook **Peter Lynch Data.xlsx** adds 5,302 question–answer pairs when loaded. The six sheets are Personal Life, Strategy Development, Timing, Risk Management, Adaptability and Psychology. The seventh category, Financial Ratios, occupies rows 1002–1053 on Psychology. The worksheet and original Excel row identify each answer, including rows after blank lines. These are course answers with no per-row primary-source field. Some finance exercises describe the original class dashboard or hypothetical companies. Use the active stock table for observations about the portfolio on screen. The tested workbook's SHA-256 is `1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82`.
+
 ## One answer you can check by hand
 
 Ask **What is Apple’s operating margin?** in the default portfolio. The original `PeterLynch_Assignment.ipynb` prints a Yahoo Finance `financial_data` table. In its AAPL column, the `operatingMargins` row reads **0.34459**. The bundled CSV preserves that value in the AAPL row. The dashboard multiplies by 100 and rounds to two decimal places, producing **34.46%**. The answer cites **S-AAPL** for the observation and **K05** for what the ratio means. Neither record establishes an observation date. [Snapshot CSV](course_snapshot.csv) · [Display and chat formatting](../ui.py) · [Fidelity’s operating-margin explanation](https://www.fidelity.com/learning-center/trading-investing/fundamental-analysis/management-growth-ratios)

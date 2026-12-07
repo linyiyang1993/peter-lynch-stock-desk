@@ -54,6 +54,38 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(desk.selected, DEFAULT_SYMBOLS)
         self.assertNotIn("LOCAL", desk.evidence)
 
+    def test_workbook_source_tracks_success_and_preserves_previous_chat_on_failure(self):
+        from assistant_engine import LynchAssistant
+        from test_workbook import make_workbook
+
+        question = "When was Peter Lynch born?"
+        data = make_workbook([[question, "January 19, 1944.", "Biography"]])
+        desk = Dashboard(assistant=LynchAssistant(workbook=data))
+        self.assertIn("1 indexed row", desk.workbook_status.value)
+        desk.question.value = "What is PEG?"
+        desk.ask.click()
+        self.assertTrue(desk.history)
+
+        def upload(name, raw):
+            desk.workbook_upload.value = ({"name": name, "type": "", "size": len(raw),
+                                           "content": memoryview(raw),
+                                           "last_modified": datetime.now(timezone.utc)},)
+
+        upload("Lynch & team.xlsx", data)
+        self.assertIn("Lynch &amp; team.xlsx", desk.workbook_status.value)
+        self.assertEqual((desk.history, desk.chat_view.value, desk.question.value), ([], "", ""))
+        desk.question.value = question
+        desk.ask.click()
+        self.assertIn("January 19, 1944.", desk.chat_view.value)
+        self.assertIn("W1-R2", desk.chat_view.value)
+        active_bot, active_answer = desk.bot, desk.chat_view.value
+        upload("Broken.xlsx", b"invalid workbook")
+        self.assertIs(desk.bot, active_bot)
+        self.assertIn("Lynch &amp; team.xlsx", desk.workbook_status.value)
+        self.assertIn("Could not load Broken.xlsx", desk.workbook_error.value)
+        self.assertEqual(desk.chat_view.value, active_answer)
+        self.assertEqual(desk.workbook_upload.value, ())
+
     def test_screen_explanation_matches_active_cluster(self):
         desk = self.desk
         question = "Why is AAPL a short candidate?"

@@ -43,7 +43,7 @@ def build(path):
 
         In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update. The saved dashboard shows the default result before a kernel starts.
 
-        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install jupyterlab ipywidgets "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9"`. The default evidence mode runs offline.
+        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install jupyterlab ipywidgets "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9" "openpyxl>=3.1,<4"`. The default evidence mode runs offline. To include the course Q&A, put your copy of `Peter Lynch Data.xlsx` beside the notebook or upload it in **Analyst chat**.
 
         For model-assisted Q&A, run Ollama on the **same host as the notebook kernel**, install a local model with `ollama pull qwen2.5:0.5b`, then choose **Local Ollama** and enter that model name. The chat shows which mode produced each answer. [Ollama local API](https://docs.ollama.com/api/introduction)
         """),
@@ -69,7 +69,7 @@ def build(path):
         desk_dir = Path(_desk_session.name)
         sys.path.insert(0, str(desk_dir))
         for module in ("market", "assistant_engine", "ui", "test_market", "test_assistant", "test_ui",
-                       "answer_harness", "harness_eval", "model_replay"):
+                       "answer_harness", "harness_eval", "model_replay", "workbook_index", "test_workbook"):
             sys.modules.pop(module, None)
 
         @register_cell_magic
@@ -96,6 +96,7 @@ def build(path):
         **RAG and harness.** The notebook fits a BM25 retrieval index from the bundled readings and looks up company facts in the active screen. Every question goes through AnswerHarness. It checks the request against the snapshot, freezes the eligible evidence, and verifies the model’s proposed sentence IDs and required facts before publishing a cited answer. Scope decisions and recovery are visible in the trace. In local-model mode Ollama selects the relevant evidence sentences and the harness verifies the selections before rendering. Unsupported requests and model failures appear explicitly in the UI. For questions about a named investor, the harness checks whether a passage supports the attribution and the requested topic together. The RAG work here is fitting the corpus index and grounding answers. Base model weights stay fixed.
         """),
         include("answer_harness.py"),
+        include("workbook_index.py"),
         include("assistant_engine.py"),
         markdown("""
         **User interface.** Both tabs read the same active snapshot. A CSV import replaces the dataset in one operation. To use a custom symbol alongside Dow peers, supply all those rows in a single sourced and dated CSV. Change the basket and press **Apply selection** to refit. The dashboard clears answers from the previous selection.
@@ -109,9 +110,13 @@ def build(path):
         **Stock screen** opens on the course Dow universe. **Analyst chat** accepts questions in English and shows the source passages and harness trace under each answer. Run the cell below in a live kernel to use the controls."""),
         code("""
         from IPython.display import display
+        from assistant_engine import LynchAssistant
         from ui import Dashboard, snapshot_html
 
-        desk = Dashboard()
+        course_file = "Peter Lynch Data.xlsx"
+        workbook = next((p for p in (Path.cwd() / course_file, course_scratch / "data" / course_file)
+                         if p.is_file()), None)
+        desk = Dashboard(assistant=LynchAssistant(workbook=workbook))
         # HTML is also supplied for exported notebooks without a widget manager.
         bundle = desk.view._repr_mimebundle_()
         bundle["text/html"] = snapshot_html(desk.frame, desk.selected)
@@ -140,12 +145,12 @@ def build(path):
 
         Run these cells after changing a source note, screening rule or UI control. The checks exercise numeric values and units, cluster labels, missing-data handling, stock selection, citations, model failures and widget state. The model transport contract tests use controlled responses and run without network access.
         """),
-        include("test_market.py"), include("test_assistant.py"), include("test_ui.py"),
+        include("test_market.py"), include("test_assistant.py"), include("test_ui.py"), include("test_workbook.py"),
         code("""
         import unittest
-        import test_market, test_assistant, test_ui
+        import test_market, test_assistant, test_ui, test_workbook
         suites = [unittest.defaultTestLoader.loadTestsFromModule(m)
-                  for m in (test_market, test_assistant, test_ui)]
+                  for m in (test_market, test_assistant, test_ui, test_workbook)]
         result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(unittest.TestSuite(suites))
         assert result.wasSuccessful(), "Open the failures above before presenting."
         """, name="regression-harness"),

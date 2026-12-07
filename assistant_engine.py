@@ -119,9 +119,13 @@ def local_generation(model, question, packet):
 class LynchAssistant:
     """Connect the fitted retriever and optional generator to the answer harness."""
 
-    def __init__(self, notes_path=NOTES):
+    def __init__(self, notes_path=NOTES, workbook=None):
         self.index = NoteIndex(notes_path)
-        self.harness = AnswerHarness(self.index)
+        if workbook is not None:
+            from workbook_index import WorkbookIndex
+            workbook = workbook if isinstance(workbook, WorkbookIndex) else WorkbookIndex(workbook)
+        self.workbook = workbook
+        self.harness = AnswerHarness(self.index, workbook)
 
     def ask(self, question, stock_evidence=None, universe=(), model=None, observer=None):
         return self.harness.answer(question, stock_evidence, universe, model, local_generation, observer)

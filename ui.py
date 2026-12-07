@@ -6,6 +6,7 @@ import json
 import math
 import re
 from html import escape
+from pathlib import PureWindowsPath
 from urllib.parse import urlparse
 
 from market import DEFAULT_SYMBOLS, SYMBOL, csv_template, load_snapshot, read_snapshot_csv, screen
@@ -262,7 +263,12 @@ class Dashboard:
         self.detail_view = w.HTML()
         screen_view = w.VBox((editor, self.overview, self.details, self.detail_view))
 
-        self.question = w.Textarea(placeholder="Ask about a selected stock, a financial ratio, or the screen.",
+        self.workbook_upload = w.FileUpload(accept=".xlsx", multiple=False, description="Load Q&A Excel",
+                                            layout=w.Layout(width="auto"))
+        self.workbook_status = w.HTML()
+        self.workbook_error = w.HTML()
+        self._show_workbook_source()
+        self.question = w.Textarea(placeholder="Ask a course question or ask about a selected stock.",
                                    rows=2, layout=w.Layout(width="100%"))
         self.backend = w.Dropdown(description="Answer mode", options=[("Offline evidence", "offline"), ("Local Ollama", "ollama")],
                                   layout=w.Layout(width="250px"))
@@ -274,9 +280,12 @@ class Dashboard:
         self.chat_view = w.HTML()
         self.samples = w.Dropdown(description="Try a question", layout=w.Layout(width="min(540px, 100%)"),
                                   style={"description_width": "initial"})
-        chat = w.VBox([w.HTML('<h2>Ask the analyst</h2><p class="ll-sub">Answers draw on the Lynch reading notes '
-                              'and the active stock selection. Open the evidence under each answer to check its source.</p>'),
-                       self.samples, self.question, w.HBox((self.backend, self.model, self.ask)).add_class("ll-actions"),
+        chat = w.VBox([w.HTML('<h2>Ask the analyst</h2><p class="ll-sub">Ask about the Lynch reading notes, '
+                              'your course workbook or the active stock selection. Open Evidence under an answer '
+                              'to check its source.</p>'),
+                       w.HBox((self.workbook_upload, self.workbook_status)).add_class("ll-actions"),
+                       self.workbook_error, self.samples, self.question,
+                       w.HBox((self.backend, self.model, self.ask)).add_class("ll-actions"),
                        self.chat_notice, self.chat_view])
         tabs = w.Tab(children=[screen_view, chat])
         tabs.set_title(0, "Stock screen")
@@ -288,6 +297,7 @@ class Dashboard:
         self.reset.on_click(self._reset)
         select_all.on_click(self._select_all)
         self.upload.observe(self._upload, names="value")
+        self.workbook_upload.observe(self._load_workbook, names="value")
         self.ask.on_click(self._ask)
         self.samples.observe(self._example, names="value")
         self.backend.observe(self._backend_changed, names="value")
@@ -350,6 +360,37 @@ class Dashboard:
             self.notice.value = self._status(f"CSV could not be loaded. {error}", True)
         finally:
             self.upload.value = ()
+
+    def _show_workbook_source(self):
+        workbook = getattr(self.bot, "workbook", None)
+        if workbook is None:
+            self.workbook_status.value = self._status("Course Q&A · Choose an .xlsx workbook to add course questions.")
+        else:
+            name = PureWindowsPath(workbook.name).name
+            self.workbook_status.value = self._status(f"Course Q&A · {name} · {workbook.count:,} indexed row{'s' if workbook.count != 1 else ''}")
+
+    def _load_workbook(self, change):
+        if not change["new"]:
+            return
+        from assistant_engine import LynchAssistant
+
+        file = change["new"][0]
+        stream = io.BytesIO(file["content"])
+        stream.name = PureWindowsPath(file["name"]).name
+        try:
+            replacement = LynchAssistant(workbook=stream)
+        except (ValueError, OSError, ImportError) as error:
+            self.workbook_error.value = self._status(f"Could not load {stream.name}. {error}", True)
+        else:
+            self.bot = replacement
+            self._show_workbook_source()
+            self.workbook_error.value = ""
+            self.history.clear()
+            self.chat_view.value = ""
+            self.question.value = ""
+            self.chat_notice.value = self._status(f"Active selection: {len(self.selected)} stocks · {self.frame.attrs['as_of']}")
+        finally:
+            self.workbook_upload.value = ()
 
     def _detail_changed(self, _):
         symbol = self.details.value

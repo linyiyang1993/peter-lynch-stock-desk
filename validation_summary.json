@@ -1,0 +1,82 @@
+{
+  "job_id": "2089529",
+  "model": "qwen2.5:0.5b",
+  "manifest_sha256": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+  "ollama_version": "0.12.11",
+  "casebook_sha256": "06ef39e6ab813c98f67e33b2cebcb00f4fc881ddcddee51250200ad7e1b8a52f",
+  "paired": 8,
+  "registered": 8,
+  "harness_correct": 8,
+  "bare_correct": 8,
+  "service_failures": [],
+  "pending": 0,
+  "paired_source_sha256": {
+    "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+    "assistant_engine.py": "a89e05a5fc667f76729531cbafcbeb9dd2fedb9ad980b49c15ae848bc8659df8",
+    "answer_harness.py": "a806fba8c52d400972ba16c2a9c574f0497be5d413ac71a339347c1c4d040dff",
+    "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+    "ui.py": "157bc2eafaaca490fca93ac719358aca847d53405272f4725075e68863bb0066",
+    "requirements.txt": "77dbe9662691bbdd1a9beaf224ecc3b9dcc81f082622565f859b4702b33e2143",
+    "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+    "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+  },
+  "fallbacks": 0,
+  "cases": [
+    {
+      "id": "margin",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "comparison",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "negative",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "two_metrics",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "shorts",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "peg",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "sales_yield",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    },
+    {
+      "id": "profitability",
+      "bare_correct": true,
+      "harness_correct": true,
+      "paired": true,
+      "mode": "ollama"
+    }
+  ]
+}

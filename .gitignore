@@ -1,0 +1,13 @@
+# Notebook and Python runtime artifacts
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+Peter_Lynch_Stock_Desk.rebuilt.ipynb
+
+# Private cluster release locator and local credentials
+/release.json
+/git-release.json
+.env
+.env.*

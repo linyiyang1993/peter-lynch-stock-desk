@@ -5,11 +5,15 @@ import io
 import json
 import math
 import re
+from getpass import getuser
 from html import escape
-from pathlib import PureWindowsPath
+from http.client import HTTPException
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlparse
 
 from market import DEFAULT_SYMBOLS, SYMBOL, csv_template, load_snapshot, read_snapshot_csv, screen
+
+COURSE_WORKBOOK = Path("/scratch") / getuser() / "projects" / "lynch_lab" / "data" / "Peter Lynch Data.xlsx"
 
 STYLE = """
 <style>
@@ -196,8 +200,9 @@ def overview_html(frame, result):
 
 def snapshot_html(frame=None, symbols=None):
     """Static HTML for an exported notebook or a kernel without a widget frontend."""
+    if symbols is None:
+        symbols = DEFAULT_SYMBOLS if frame is None else frame.index
     frame = load_snapshot() if frame is None else frame
-    symbols = DEFAULT_SYMBOLS if symbols is None else symbols
     return STYLE + '<div class="lynch-lab">' + overview_html(frame, screen(frame, symbols)) + "</div>"
 
 
@@ -225,6 +230,12 @@ def parse_symbols(tags):
     if len(values) > 250:
         raise ValueError("Select up to 250 symbols.")
     return tuple(dict.fromkeys(values))
+
+
+def _default_workbook():
+    local = Path.cwd()
+    candidates = (COURSE_WORKBOOK, local / "Peter Lynch Data (1).xlsx", local / COURSE_WORKBOOK.name)
+    return next((path for path in candidates if path.is_file()), None)
 
 
 class Dashboard:
@@ -259,7 +270,8 @@ class Dashboard:
         editor = w.Accordion(children=[w.VBox([notes, self.tags, self.add_symbols, actions, self.notice])], selected_index=None)
         editor.set_title(0, "Edit stock selection or load a snapshot")
         self.overview = w.HTML()
-        self.details = w.Dropdown(description="Inspect stock", layout=w.Layout(width="260px"))
+        self.details = w.Dropdown(description="Inspect stock", layout=w.Layout(width="260px"),
+                                  style={"description_width": "initial"})
         self.detail_view = w.HTML()
         screen_view = w.VBox((editor, self.overview, self.details, self.detail_view))
 
@@ -267,6 +279,13 @@ class Dashboard:
                                             layout=w.Layout(width="auto"))
         self.workbook_status = w.HTML()
         self.workbook_error = w.HTML()
+        if assistant is None:
+            workbook = _default_workbook()
+            if workbook is not None:
+                try:
+                    self.bot = self.bot.with_workbook(workbook)
+                except (ValueError, OSError, ImportError) as error:
+                    self.workbook_error.value = self._status(f"Could not load {workbook.name}. {error}", True)
         self._show_workbook_source()
         self.question = w.Textarea(placeholder="Ask a course question or ask about a selected stock.",
                                    rows=2, layout=w.Layout(width="100%"))
@@ -317,7 +336,9 @@ class Dashboard:
         self.tags.value = list(symbols)
         self.add_symbols.value = ""
         self.overview.value = overview
+        inspected = self.details.value
         self.details.options = list(symbols)
+        self.details.value = inspected if inspected in symbols else symbols[0]
         self._detail_changed({})
         self.history.clear()
         self.chat_view.value = ""
@@ -368,18 +389,26 @@ class Dashboard:
         else:
             name = PureWindowsPath(workbook.name).name
             self.workbook_status.value = self._status(f"Course Q&A · {name} · {workbook.count:,} indexed row{'s' if workbook.count != 1 else ''}")
+            mapping_rows = [
+                f"<li>{html(sheet)} · Indexed: {workbook.sheet_counts[sheet]:,} · "
+                f"Q = {html(m['question_header'])} ({m['question_column']}), "
+                f"A = {html(m['answer_header'])} ({m['answer_column']}) · {html(m['method'])}</li>"
+                for sheet, m in workbook.column_mappings.items()]
+            mapping_rows.extend(f"<li>{html(sheet)} · {html(reason)}</li>"
+                                for sheet, reason in workbook.skipped_sheets.items())
+            self.workbook_status.value += "<details><summary>Import mapping</summary><ul>" + "".join(mapping_rows) + "</ul></details>"
+
 
     def _load_workbook(self, change):
         if not change["new"]:
             return
-        from assistant_engine import LynchAssistant
-
         file = change["new"][0]
         stream = io.BytesIO(file["content"])
         stream.name = PureWindowsPath(file["name"]).name
         try:
-            replacement = LynchAssistant(workbook=stream)
-        except (ValueError, OSError, ImportError) as error:
+            mapping_model = self.model.value.strip() if self.backend.value == "ollama" else None
+            replacement = self.bot.with_workbook(stream, mapping_model=mapping_model)
+        except (ValueError, OSError, ImportError, KeyError, TypeError, HTTPException) as error:
             self.workbook_error.value = self._status(f"Could not load {stream.name}. {error}", True)
         else:
             self.bot = replacement

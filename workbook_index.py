@@ -1,7 +1,6 @@
 """Read a course Q&A workbook into an in-memory index of source-addressable rows."""
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
@@ -14,61 +13,19 @@ import unicodedata
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+import numpy as np
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+from sklearn.preprocessing import normalize
+from threadpoolctl import threadpool_limits
+
 from answer_harness import Evidence
+from workbook_schema import bind_sheet
 
 
-def _exact(text):
+def _normalize_text(text):
     text = unicodedata.normalize("NFKC", text).translate(str.maketrans("‘’“”", "''\"\""))
     return " ".join(text.casefold().split()).strip(" ?!.")
-
-
-# Normalize equivalent question forms, preserving the topic, named subjects,
-# argument order, negatives, dates, signs and quantities. No answer-text matching.
-def _question_key(text):
-    q = _exact(text)
-    q = re.sub(r"^(?:(?:can|could|would) you (?:please )?(?:tell me |explain )?|please (?:tell me )?|tell me )", "", q)
-    q = re.sub(r"\bpeter lynch\b", "lynch", q)
-    q = re.sub(r"\b(?:date of birth|birthdate)\b", "birth date", q)
-    q = re.sub(r"\b(?:place of birth|birthplace|birth city)\b", "birth place", q)
-    q = re.sub(r"^(?:on )?(?:what|which) date (?:was|is) (.+?) born$", r"when was \1 born", q)
-    q = re.sub(r"^(?:in )?(?:which|what) (?:city|town) was (.+?) born$", r"where was \1 born", q)
-    effect = re.fullmatch(r"(?:what (?:is|was) )?(.+?)'s birth (date|place)", q)
-    if effect:
-        q = ("when" if effect[2] == "date" else "where") + " was " + effect[1] + " born"
-    q = re.sub(r"^(?:what (?:is|was) )?(?:the )?birth (date|place) of (.+)$",
-               lambda m: ("when" if m[1] == "date" else "where") + " was " + m[2] + " born", q)
-    q = re.sub(r"^(?:in what way|in which way)\b", "how", q)
-    q = re.sub(r"^(?:for what reason|for which reason|what was the reason that)\b", "why", q)
-    q = re.sub(r"^what (?:led|prompted|motivated) (lynch) to ", r"why did \1 ", q)
-    q = re.sub(r"\b(?:decide[ds]?|choose|chose) to (retire|buy|sell)\b", r"\1", q)
-    q = re.sub(r"^what (?:was|is) meant by ", "what is ", q)
-    q = re.sub(r"\b(?:investment|investing) decisions?\b", "investment", q)
-    q = re.sub(r"\b(?:according to|as described by) (lynch)[, ]+", r"\1 ", q)
-    q = re.sub(r"\b(lynch)'s\b", r"\1", q)
-    # Preserve the investor as a named subject when possession is rephrased.
-    q = re.sub(r"^((?:what|which|name|list)\b.*?)(?: according to| (?:used|defined|identified) by) lynch$",
-               lambda m: re.sub(r"^(what|which|name|list)(?: are| were)? ", r"\1 lynch ", m[1]), q)
-    q = re.sub(r"\b(?:types|categories|groups|classes) of stocks?\b", "stock categories", q)
-    q = re.sub(r"\bstock (?:types|groups|classes)\b", "stock categories", q)
-    q = re.sub(r"^(?:name|list) (?:the )?", "what ", q)
-    q = re.sub(r"\b(?:can't|cannot)\b", "can not", q)
-    q = re.sub(r"\b(?:doesn't|didn't|don't)\b", "do not", q)
-    tokens = re.findall(r"[+-]?\d+(?:[.,]\d+)*|[a-z]+|[^\w\s,?'\":.]", q)
-    interchangeable = {"which":"what", "six":"6", "companies":"company", "categories":"category",
-                       "stocks":"stock", "equities":"stock", "firms":"company", "firm":"company",
-                       "approaches":"approach", "strategies":"strategy", "methods":"method",
-                       "investing":"investment", "investments":"investment", "shares":"share",
-                       "purchase":"buy", "purchases":"buys", "purchased":"bought", "purchasing":"buying",
-                       "warn":"caution", "warns":"cautions", "warned":"cautioned",
-                       "effect":"impact", "affect":"influence", "influenced":"affected",
-                       "technique":"method", "techniques":"method"}
-    grammar = {"a", "an", "the", "is", "are", "was", "were", "does", "did", "s", "please"}
-    cleaned = tuple(interchangeable.get(w, w) for w in tokens if w not in grammar)
-    # Tense is material for open-ended market facts. Historical and current
-    # variants cannot silently substitute for one another.
-    if cleaned and cleaned[0] not in ("when", "where") and any(w in tokens for w in ("was", "were", "did")):
-        return (*cleaned, "@past")
-    return cleaned
 
 
 def _answer_text(cell):
@@ -90,46 +47,22 @@ def _answer_text(cell):
     return str(value)
 
 
-def _equivalent_short_answer(question, text):
-    """Canonicalize only a clearly stated answer to the same single-slot birth question."""
-    key = _question_key(question)
-    if len(key) < 3 or key[-1] != "born" or key[0] not in ("when", "where"):
-        return None
-    answer = _exact(text)
-    named = re.match(r"^([a-z ]+?) was born\b", answer)
-    if named:
-        person = named[1].replace("peter lynch", "lynch")
-        if person not in {"he", "she", " ".join(key[1:-1])}:
-            return None
-    if key[0] == "when":
-        # Disallow trailing qualifiers, negation, alternatives or unrelated dates.
-        match = re.fullmatch(r"(?:(?:[a-z ]+?) was born (?:on )?)?"
-                             r"([a-z]+ \d{1,2},? \d{4}|\d{1,2} [a-z]+ \d{4}|\d{4}-\d{2}-\d{2})", answer)
-        if match:
-            literal = match[1].replace(",", "")
-            for fmt in ("%B %d %Y", "%d %B %Y", "%Y-%m-%d"):
-                try:
-                    return datetime.strptime(literal, fmt).date().isoformat()
-                except ValueError:
-                    pass
-    else:
-        match = re.fullmatch(r"(?:(?:[a-z ]+?) was born in )?([a-z -]+, [a-z -]+?)"
-                             r"(?:, (?:a|an) (?:suburb|town|city|village) (?:of|in) [a-z -]+)?", answer)
-        if match:
-            return match[1]
-    return None
-
-
 @dataclass(frozen=True)
-class WorkbookMatch:
-    kind: str
-    records: tuple
+class WorkbookCandidate:
+    """A retrieval proposal and its similarity scores, independent of any verdict."""
+    evidence: Evidence
+    score: float
+    word_score: float
+    char_score: float
+    bm25_score: float
+    semantic_score: float
+    exact: bool
 
 
 class WorkbookIndex:
-    """Index verbatim and conservatively normalized questions, retaining all duplicates."""
+    """Fit a row-level word, character and optional latent-semantic retrieval index."""
 
-    def __init__(self, workbook):
+    def __init__(self, workbook, *, use_lsa=True, column_mapper=None):
         from openpyxl import load_workbook
         from openpyxl.utils.exceptions import InvalidFileException
 
@@ -148,66 +81,121 @@ class WorkbookIndex:
             raise ValueError("Choose an Excel .xlsx file, its bytes or a BytesIO stream.")
         self.name = re.split(r"[/\\]", str(name))[-1] or "Course Q&A workbook.xlsx"
         self.digest = sha256(data).hexdigest()
-        questions, paraphrases, counts, records = defaultdict(list), defaultdict(list), {}, {}
+        counts, records, mappings, skipped = {}, {}, {}, {}
         try:
             book = load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False)
             try:
                 for sheet_no, sheet in enumerate(book.worksheets, 1):
-                    positions = None
                     counts[sheet.title] = 0
-                    for row_no, cells in enumerate(sheet.iter_rows(), 1):
-                        values = [cell.value for cell in cells]
-                        if not any(v is not None for v in values):
+                    mapping, reason, rows = bind_sheet(sheet, column_mapper)
+                    if mapping is None:
+                        skipped[sheet.title] = reason
+                        continue
+                    mappings[sheet.title] = mapping
+                    q_col, a_col = mapping["question_column"] - 1, mapping["answer_column"] - 1
+                    for row_no, cells in rows:
+                        if max(q_col, a_col) >= len(cells):
                             continue
-                        if positions is None:
-                            header = [str(v).strip().casefold() for v in values]
-                            question_cols = [i for i, h in enumerate(header) if h in {"question", "questions", "q"}]
-                            answer_cols = [i for i, h in enumerate(header) if h in {"answer", "answers", "a"}]
-                            if len(question_cols) != 1 or len(answer_cols) != 1:
-                                break
-                            positions = question_cols[0], answer_cols[0]
-                            continue
-                        if max(positions) >= len(cells):
-                            continue
-                        question, answer = values[positions[0]], _answer_text(cells[positions[1]])
+                        question, answer = cells[q_col].value, _answer_text(cells[a_col])
                         if not isinstance(question, str) or not question.strip() or not answer:
                             continue
                         question = question.strip()
-                        key = _exact(question)
-                        if not key:
+                        if not _normalize_text(question):
                             continue
                         identifier = f"W{sheet_no}-R{row_no}"
                         source = f"Course workbook · {self.name} · {sheet.title}!{row_no}"
                         records[identifier] = Evidence(identifier, question, answer, source)
-                        questions[key].append(identifier)
-                        signature = _question_key(question)
-                        if signature:
-                            paraphrases[signature].append(identifier)
                         counts[sheet.title] += 1
+                    if not counts[sheet.title]:
+                        skipped[sheet.title] = "The bound columns contain no usable question/answer pairs."
             finally:
                 book.close()
         except (BadZipFile, InvalidFileException, ParseError, KeyError, OSError, ValueError,
                 IndexError, TypeError, RuntimeError, EOFError) as exc:
             raise ValueError("Could not parse this Excel .xlsx workbook.") from exc
         if not records:
-            raise ValueError("No nonempty Questions/Answers pairs were found in this workbook.")
+            reasons = " ".join(f"{sheet}: {reason}" for sheet, reason in skipped.items())
+            raise ValueError("No nonempty Questions/Answers pairs were found in this workbook. " + reasons)
+        self.column_mappings = MappingProxyType(mappings)
+        self.skipped_sheets = MappingProxyType(skipped)
         self.count = len(records)
         self.catalog = MappingProxyType(records)
         self.sheet_counts = MappingProxyType(counts)
-        self._exact = questions
-        self._paraphrases = paraphrases
+        self._rows = tuple(records.values())
+        questions = tuple(_normalize_text(row.title) for row in self._rows)
+        answers = tuple(_normalize_text(row.text) for row in self._rows)
+        self._question_text = np.array(questions, dtype=object)
+        # Retain single-letter symbols, direction, numerical signs and word order.
+        # IDF downweights common terms without discarding negatives or question words.
+        self._words = TfidfVectorizer(
+            ngram_range=(1, 2), sublinear_tf=True, dtype=np.float32,
+            token_pattern=r"(?u)[+-]?\d+(?:[,.]\d+)*|[^\W\d_]+|[^\w\s]",
+        )
+        features = self._words.fit_transform((*questions, *answers))
+        self._question_words = features[:self.count]
+        self._answer_words = features[self.count:]
+        # BM25 emphasizes rare query terms even when a short question and its
+        # candidate have quite different lengths. Use the same word/bigram space.
+        counts = CountVectorizer(ngram_range=(1, 2), token_pattern=self._words.token_pattern,
+                                 vocabulary=self._words.vocabulary_, dtype=np.float32).transform(questions)
+        df = counts.getnnz(axis=0)
+        self._bm25_idf = np.log1p((self.count - df + 0.5) / (df + 0.5)).astype(np.float32)
+        lengths = np.asarray(counts.sum(axis=1)).ravel()
+        length_penalty = 1.2 * (0.25 + 0.75 * lengths / max(lengths.mean(), 1.0))
+        penalty = np.repeat(length_penalty, np.diff(counts.indptr))
+        # tf / (tf + length_penalty) is the bounded form of standard BM25,
+        # omitting the constant k1+1 which cancels during query normalization.
+        counts.data = counts.data / (counts.data + penalty)
+        self._bm25_rows = counts
+        self._chars = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5),
+                                      sublinear_tf=True, dtype=np.float32)
+        self._question_chars = self._chars.fit_transform(questions)
 
-    def find(self, question):
-        ids = self._exact.get(_exact(question))
-        method = "exact"
-        if not ids:
-            ids = self._paraphrases.get(_question_key(question), ())
-            method = "paraphrase"
-        if not ids:
-            return None
-        rows = tuple(self.catalog[i] for i in ids)
-        if len({" ".join(row.text.split()) for row in rows}) > 1:
-            meanings = {_equivalent_short_answer(row.title, row.text) for row in rows}
-            if None in meanings or len(meanings) != 1:
-                return WorkbookMatch("ambiguous", rows)
-        return WorkbookMatch(method, rows)
+        self._lsa = None
+        # LSA learns co-occurrence from the local Q&A pairs. A tiny sheet cannot
+        # support a useful lower-dimensional topic model, so use the lexical channels.
+        if use_lsa and min(self.count, features.shape[1]) >= 32:
+            dimensions = min(64, self.count // 4, features.shape[1] - 1)
+            self._lsa = TruncatedSVD(n_components=dimensions, n_iter=5, random_state=42)
+            joint = normalize(self._question_words + 0.4 * self._answer_words)
+            with threadpool_limits(limits=1):
+                self._latent_rows = normalize(self._lsa.fit_transform(joint))
+
+    def search(self, question, top_k=8):
+        """Rank rows by similarity, retaining all exact question ties even beyond top_k."""
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+            raise ValueError("top_k must be a positive integer.")
+        query = _normalize_text(question)
+        if not query:
+            return ()
+        word_query = self._words.transform([query])
+        char_query = self._chars.transform([query])
+        question_scores = (self._question_words @ word_query.T).toarray().ravel()
+        answer_scores = (self._answer_words @ word_query.T).toarray().ravel()
+        word = np.clip(0.8 * question_scores + 0.2 * answer_scores, 0, 1)
+        char = np.clip((self._question_chars @ char_query.T).toarray().ravel(), 0, 1)
+        terms = word_query.indices
+        bm25 = np.zeros_like(word)
+        if len(terms):
+            weights = self._bm25_idf[terms]
+            bm25 = self._bm25_rows[:, terms] @ weights / weights.sum()
+        lexical = 0.45 * word + 0.25 * char + 0.30 * bm25
+        semantic = np.zeros_like(word)
+        scores = lexical
+        if self._lsa is not None:
+            with threadpool_limits(limits=1):
+                latent = normalize(self._lsa.transform(word_query))[0]
+                semantic = np.clip(self._latent_rows @ latent, 0, 1)
+            scores = 0.8 * lexical + 0.2 * semantic
+        exact = self._question_text == query
+        scores[exact] = 1.0
+        # Stable sorting preserves workbook order for equal scores. In particular,
+        # equally worded questions retain separate evidence IDs and source rows.
+        exact_rows = np.flatnonzero(exact)
+        if len(exact_rows) >= top_k:
+            order = exact_rows
+        else:
+            order = np.argsort(-scores, kind="stable")[:top_k]
+        return tuple(WorkbookCandidate(self._rows[i], float(scores[i]), float(word[i]),
+                                       float(char[i]), float(bm25[i]), float(semantic[i]), bool(exact[i]))
+                     for i in order if scores[i] > 0)

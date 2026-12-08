@@ -1,14 +1,60 @@
 """Widget integration checks for the notebook's interactive entry point."""
 from datetime import datetime, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from assistant_engine import LynchAssistant
 from market import DEFAULT_SYMBOLS, csv_template
-from ui import Dashboard
+from ui import Dashboard, snapshot_html
 
 
 class DashboardTests(unittest.TestCase):
     def setUp(self):
-        self.desk = Dashboard()
+        self.desk = Dashboard(assistant=LynchAssistant())
+
+    def test_default_workbook_prefers_managed_then_updated_then_legacy_copy(self):
+        from hashlib import sha256
+        from test_workbook import make_workbook
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            managed = folder / "scratch" / "Peter Lynch Data.xlsx"
+            managed.parent.mkdir()
+            updated = folder / "Peter Lynch Data (1).xlsx"
+            legacy = folder / "Peter Lynch Data.xlsx"
+            for path, answer in ((managed, "Managed edition."), (updated, "Updated edition."), (legacy, "Earlier edition.")):
+                path.write_bytes(make_workbook([["Which edition is this?", answer, "Course"]]))
+            with patch("ui.COURSE_WORKBOOK", managed), patch("ui.Path.cwd", return_value=folder):
+                for path in (managed, updated, legacy):
+                    with self.subTest(source=path):
+                        desk = Dashboard()
+                        self.assertEqual(desk.bot.workbook.digest, sha256(path.read_bytes()).hexdigest())
+                        self.assertIn(path.name, desk.workbook_status.value)
+                        path.unlink()
+                self.assertIsNone(Dashboard().bot.workbook)
+
+    def test_failed_managed_workbook_allows_explicit_recovery(self):
+        from test_workbook import make_workbook
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            managed = folder / "scratch" / "Peter Lynch Data.xlsx"
+            managed.parent.mkdir()
+            managed.write_bytes(b"Damaged managed file")
+            raw = make_workbook([["Which edition is this?", "Manually chosen edition.", "Course"]])
+            (folder / "Peter Lynch Data.xlsx").write_bytes(raw)
+            with patch("ui.COURSE_WORKBOOK", managed), patch("ui.Path.cwd", return_value=folder):
+                desk = Dashboard()
+                self.assertIsNone(desk.bot.workbook)
+                self.assertIn("Could not load Peter Lynch Data.xlsx", desk.workbook_error.value)
+                desk.workbook_upload.value = ({"name": "My copy.xlsx", "type": "", "size": len(raw),
+                                               "content": memoryview(raw), "last_modified": datetime.now(timezone.utc)},)
+                self.assertEqual(desk.bot.workbook.name, "My copy.xlsx")
+                self.assertEqual(desk.workbook_error.value, "")
+                self.assertIn("Manually chosen edition.", desk.bot.ask("Which edition is this?")["text"])
 
     def select(self, tags):
         self.desk.tags.value = tags
@@ -40,6 +86,26 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("abstained", desk.chat_view.value)
         self.assertNotIn("S-MSFT", desk.chat_view.value)
 
+    def test_inspector_selects_and_retains_an_available_symbol(self):
+        desk = self.desk
+        self.assertEqual(desk.details.value, "AAPL")
+        self.assertIn("34.46%", desk.detail_view.value)
+        desk.details.value = "MSFT"
+        self.select(["AMZN", "MSFT", "AAPL"])
+        self.assertEqual(desk.details.value, "MSFT")
+        self.select(["AMZN", "AAPL"])
+        self.assertEqual(desk.details.value, "AMZN")
+        self.assertIn("Inspect AMZN", desk.detail_view.value)
+
+    def test_static_preview_uses_the_injected_snapshot_universe(self):
+        frame = self.desk.frame.loc[["AAPL", "MSFT"]].copy()
+        desk = Dashboard(frame=frame, assistant=self.desk.bot)
+        preview = snapshot_html(frame=frame)
+        self.assertEqual(desk.selected, ("AAPL", "MSFT"))
+        self.assertIn(desk.overview.value, preview)
+        self.assertNotIn("AMGN", preview)
+        self.assertNotIn("MSFT", snapshot_html(frame=frame, symbols=["AAPL"]))
+
     def test_upload_is_atomic_and_reset_restores_course(self):
         desk = self.desk
         self.upload(csv_template() + "LOCAL,2024-03-31,Fixture <company>,50,20,0.1,0.2\n")
@@ -55,13 +121,22 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("LOCAL", desk.evidence)
 
     def test_workbook_source_tracks_success_and_preserves_previous_chat_on_failure(self):
-        from assistant_engine import LynchAssistant
         from test_workbook import make_workbook
 
         question = "When was Peter Lynch born?"
         data = make_workbook([[question, "January 19, 1944.", "Biography"]])
-        desk = Dashboard(assistant=LynchAssistant(workbook=data))
+        class CourseAssistant(LynchAssistant):
+            pass
+
+        # The fitted reading index must stay usable even after the input file is removed.
+        custom_note = dict(next(note for note in self.desk.bot.index.notes if note["id"] == "K02"),
+                           source="Seminar edition of the PEG reading")
+        with TemporaryDirectory() as directory:
+            notes = Path(directory) / "seminar.jsonl"
+            notes.write_text(json.dumps(custom_note) + "\n", encoding="utf-8")
+            desk = Dashboard(assistant=CourseAssistant(notes, workbook=data))
         self.assertIn("1 indexed row", desk.workbook_status.value)
+        self.assertIn("Indexed: 1 · Q", desk.workbook_status.value)
         desk.question.value = "What is PEG?"
         desk.ask.click()
         self.assertTrue(desk.history)
@@ -72,8 +147,12 @@ class DashboardTests(unittest.TestCase):
                                            "last_modified": datetime.now(timezone.utc)},)
 
         upload("Lynch & team.xlsx", data)
+        self.assertIsInstance(desk.bot, CourseAssistant)
         self.assertIn("Lynch &amp; team.xlsx", desk.workbook_status.value)
         self.assertEqual((desk.history, desk.chat_view.value, desk.question.value), ([], "", ""))
+        desk.question.value = "What is PEG?"
+        desk.ask.click()
+        self.assertIn("Seminar edition of the PEG reading", desk.chat_view.value)
         desk.question.value = question
         desk.ask.click()
         self.assertIn("January 19, 1944.", desk.chat_view.value)

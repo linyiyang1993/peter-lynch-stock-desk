@@ -71,7 +71,7 @@ QUESTION_WORDS = frozenset("""
 
 
 def subject_terms(text):
-    words = normal(text).replace("peter lynch", "lynch").split()
+    words = normal(text).split()
     return {word[:-1] if len(word) > 4 and word.endswith("s") else word
             for word in words if word not in QUESTION_WORDS}
 
@@ -106,6 +106,11 @@ def check_display_unit(key, value):
             raise ValueError(f"Missing or incompatible unit for {key}.")
 
 
+def observation_date(row):
+    values = {str(value).strip() for key, value in row.items() if canonical(key) == "as of"}
+    return next(iter(values)) if len(values) == 1 else None
+
+
 def stock_facts(symbol, row, question):
     by_name = {}
     for label, value in row.items():
@@ -113,7 +118,7 @@ def stock_facts(symbol, row, question):
         if key in by_name and by_name[key][1] != value:
             raise ValueError(f"Ambiguous values for {key} in the {symbol} snapshot.")
         by_name[key] = (label, value)
-    source = str(by_name.pop("source", ("", "Selected portfolio table"))[1])
+    source = str(by_name.pop("source", ("", "User-supplied portfolio row (source unspecified)"))[1])
     date = str(by_name.pop("as of", ("", "date unavailable"))[1])
     labels = [(normal(alias), key) for key in (set(FIELDS) | set(by_name))
               for alias in (key, *FIELDS.get(key, ()))]
@@ -173,19 +178,66 @@ def symbols_in(question, universe):
     return sorted(symbols), sorted(unknown)
 
 
-def workbook_is_desk_question(question, symbols):
-    """The active run owns dashboard claims, selected-company facts and live quotes."""
+def group_request(q):
+    return (re.search(r"\b(long|short|neutral|unrated)\b", q)
+            and re.search(r"\b(which|list|show|name|who)\b", q)
+            and not re.search(r"\b(how|why|mean|chosen|formed)\b", q))
+
+
+# Screen labels like "long" and "short" also occur in ordinary verb phrases.
+_MARKET_METRICS = {re.escape(normal(label)) for key, aliases in FIELDS.items()
+                   if key not in {"screen", "reason", "quality score", "value score"}
+                   for label in (key, *aliases)}
+_MARKET_NOUN = (r"(?:(?:stock|share|market|index|trading|financial) )*"
+                r"(?:quotes?|prices?|pricing|data|feeds?|ticks?|rates?|yields?|volume|bids?|asks?|"
+                + "|".join(sorted(_MARKET_METRICS)) + ")")
+
+
+def requests_live_market_data(question, symbols):
+    """Match real-time language attached to a market observation in the normalized question."""
+    # "Current price" is also the snapshot's field label. Only infer a live feed
+    # from "current" when the speaker explicitly asks for market data or a quote.
+    timing = r"(?:live|real time|current(?= (?:market|quotes?)\b))"
+    if not re.search(rf"\b{timing}\b", question):
+        return False
+    # Remove issuer qualifiers so e.g. "live XYZ share price" and "live share price"
+    # have the same noun phrase. A verb elsewhere in a question is not a time qualifier.
+    text = question
+    for symbol in symbols:
+        for issuer in (symbol, COMPANIES.get(symbol)):
+            if issuer:
+                text = re.sub(r"\b" + re.escape(normal(issuer)) + r"\b(?: s\b)?", " ", text)
+    text = " ".join(text.split())
+    if not re.search(rf"\b(?:{timing} {_MARKET_NOUN}|{_MARKET_NOUN} (?:(?:is|are|in) )?{timing})\b", text):
+        return False
+    # A lesson can explain a quotation or describe how someone used one in the past.
+    now = re.search(r"\b(now|today|currently|latest)\b", text)
+    discussion = (re.fullmatch(rf"what is an? {timing} {_MARKET_NOUN}", text)
+                  or re.search(r"^(?:(?:what|how|why|when|where) did\b|define\b)"
+                               r"|\b(?:mean|meant|historically)\b", text)
+                  or (re.search(r"\b(?:was|were)\b", text)
+                      and re.search(r"\b(?:(?:19|20)\d{2}|example|case study|lesson)\b", text)))
+    return bool(now or not discussion)
+
+
+def workbook_is_desk_question(question, symbols, rows):
+    """Use current portfolio evidence for active metrics and candidate lists."""
     if re.search(r"\b(dashboard|this desk|this screen|this selection|our portfolio|my portfolio|"
-                 r"selected stocks|selected portfolio|current portfolio)\b", question):
+                 r"selected stocks|selected portfolio|current portfolio)\b", question) or group_request(question):
         return True
-    if re.search(r"\b(today|latest|live|right now)\b", question) and re.search(
-            r"\b(price|quote|margin|return|ratio|field|value)\b", question):
+    field_names = {normal(alias) for key, aliases in FIELDS.items() for alias in (key, *aliases)}
+    for symbol in symbols:
+        field_names.update(normal(label) for label in rows.get(symbol, ()))
+    has_metric = any(contains(field, question) for field in field_names)
+    relative_time = re.search(r"\b(today|latest|right now|tomorrow)\b", question)
+    if relative_time and (has_metric or symbols or re.search(r"\b(quotes?|market data)\b", question)):
         return True
-    # Historical company illustrations may be explicitly anchored to an investor.
-    if symbols and "lynch" not in question and re.search(
-            r"\b(price|quote|margin|ratio|yield|revenue|roe|roa|screen|long|short)\b", question):
-        return True
-    return False
+    if not symbols:
+        return False
+    # A workbook can document an investor's historical transaction. The stock
+    # table can document a company's value in the currently loaded snapshot.
+    attributed = contains("lynch", question)
+    return not attributed and (has_metric or re.search(r"\b(overview|fundamentals|summary|profile)\b", question))
 
 
 @dataclass(frozen=True)
@@ -233,7 +285,8 @@ class EvidencePacket:
                 first_concept = False
             else:
                 sentences = [doc.text]
-                required.append(opening)
+                if not doc.id.startswith("W") or doc.id in requested:
+                    required.append(opening)
             pieces.extend(Piece(doc.id, sentence) for sentence in sentences)
         return cls(docs, tuple(pieces), tuple(required))
 
@@ -245,46 +298,122 @@ class AnswerHarness:
         self.index = index
         self.workbook = workbook
         self.catalog = index.catalog
-        self.topics = {n["id"]: (tuple(normal(a) for a in n["aliases"]),
-                                 frozenset(normal(" ".join([n["title"], *n["aliases"]])).split()))
-                       for n in index.notes}
+        self.topics = {n["id"]: tuple(normal(a) for a in n.get("aliases", ())) for n in index.notes}
+        named = {}
+        for doc in self.catalog.values():
+            for full in re.findall(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b", doc.title + ". " + doc.text):
+                full = normal(full)
+                named.setdefault(full.split()[-1], set()).add(full)
+        self.full_names = {next(iter(forms)): last for last, forms in named.items() if len(forms) == 1}
 
-    def eligible_notes(self, question):
-        docs = []
-        for row in self.index.search(question)[:2]:
+    def resolved_names(self, text):
+        text = normal(text)
+        for full, last in self.full_names.items():
+            text = re.sub(r"\b" + re.escape(full) + r"\b", last, text)
+        return text
+
+    @staticmethod
+    def without_symbols(question, symbols):
+        q = normal(question)
+        for ticker in symbols:
+            for entity in (ticker, COMPANIES.get(ticker)):
+                if entity:
+                    q = re.sub(r"\b" + re.escape(normal(entity)) + r"\b", " ", q)
+        return q
+
+    @staticmethod
+    def fact_fields(fact):
+        if fact["id"].startswith("P-"):
+            return {"screen"}
+        labels = re.findall(r"(?:^|, )([^=,]+?) = ", fact["text"].partition(": ")[2])
+        return {canonical(label) for label in labels}
+
+    @staticmethod
+    def supports_terms(requested, supplied):
+        # Allow regular English verb inflections while keeping distinct names,
+        # dates, quantities and negation markers as evidence obligations.
+        def inflections(word):
+            if len(word) < 4 or not word.isalpha():
+                return {word}
+            return {word, word + "ed", word + "d", word + "ing", word.removesuffix("e") + "ing"}
+        available = set().union(*(inflections(w) for w in supplied))
+        return all(available.intersection(inflections(w)) for w in requested)
+
+    def eligible_notes(self, question, symbols=(), facts=()):
+        """Select a verified passage that addresses the question on its own."""
+        proposals = []
+        for row in self.index.search(question):
             proposal = Evidence.from_record(row)
             if self.catalog.get(proposal.id) != proposal:
                 raise ValueError(f"Unregistered or altered passage {proposal.id}")
-            aliases, terms = self.topics[proposal.id]
-            q = normal(question)
-            shared = set(q.split()) & terms - set("a an and at by for from in is of on the to what with".split())
-            if not any(contains(alias, q) for alias in aliases) and len(shared) < 2:
-                raise ValueError(f"Passage {proposal.id} is outside the requested topic")
-            docs.append(proposal)
-        return docs
+            proposals.append(proposal)
+
+        # Full names and surnames are interchangeable only when the corpus
+        # identifies a unique full name. Names in metadata cannot establish
+        # who made a particular claim.
+        q = self.resolved_names(self.without_symbols(question, symbols))
+        names = {last for last in self.full_names.values() if contains(last, q)}
+        # Also preserve attribution to a person named only in the question,
+        # e.g. a source tag cannot turn a glossary definition into their view.
+        attribution = re.search(r"\baccording to (.+?)(?:,|\b(?:what|which|why|how|who|when|where)\b|$)",
+                                question, re.I)
+        if attribution:
+            names.update(subject_terms(self.resolved_names(attribution.group(1))))
+        requested = subject_terms(q)
+        time_slot = re.match(r"(?:when|(?:in |on )?(?:what|which) (?:year|date))\b", q)
+        place_slot = re.match(r"(?:where|(?:in |at )?(?:what|which) (?:city|country|place|location))\b", q)
+        if time_slot or place_slot:
+            requested -= subject_terms((time_slot or place_slot).group())
+        if not requested:
+            return []
+
+        # An accompanying glossary passage must define a field the snapshot
+        # actually supplies. A mention of share price inside a P/E formula,
+        # for instance, is insufficient for a question about the quoted price.
+        snapshot_fields = set().union(*(self.fact_fields(f) for f in facts))
+        for proposal in proposals:
+            aliases = self.topics[proposal.id]
+            body = subject_terms(self.resolved_names(proposal.title + " " + proposal.text))
+            if not names <= body:
+                continue
+            if facts and not snapshot_fields.intersection(canonical(label) for label in (proposal.title, *aliases)):
+                continue
+            supported = body | subject_terms(" ".join(aliases))
+            if not self.supports_terms(requested, supported):
+                continue
+
+            # In passages about several named parties the attribution and
+            # substantive terms must occur together. A person's name in one
+            # sentence does not make them the source of another speaker's view.
+            others = body.intersection(self.full_names.values()) - names
+            if (names and others) or time_slot or place_slot:
+                witnesses = re.split(r"(?<=[.!?])\s+", proposal.text)
+                for sentence in witnesses:
+                    witnessed = subject_terms(self.resolved_names(sentence))
+                    if not self.supports_terms(requested, witnessed):
+                        continue
+                    if time_slot and not re.search(r"\b(?:[12]\d{3}|January|February|March|April|May|June|"
+                                                   r"July|August|September|October|November|December)\b", sentence):
+                        continue
+                    if place_slot and not re.search(r"\b(?:in|at|near|from) [A-Z][a-z]", sentence):
+                        continue
+                    return [proposal]
+                continue
+            return [proposal]
+        return []
 
     def covers_question(self, question, notes, facts, symbols):
-        """Scope evidence to the question's subject, not just a matching keyword."""
-        requested = subject_terms(question)
-        note_terms = {
-            doc.id: subject_terms(" ".join([doc.title, doc.text, *self.topics[doc.id][0]]))
-            for doc in notes
-        }
-        if "lynch" in requested:
-            # A claim about an investor needs a passage naming that investor AND
-            # treating this subject. A table price cannot establish a trade price.
-            return any("lynch" in subject_terms(doc.text) and requested <= note_terms[doc.id]
-                       for doc in notes)
-
-        available = set().union(*note_terms.values())
+        """A note stands alone; each requested company must supply its own fields."""
+        if not facts:
+            return bool(notes)
+        requested = subject_terms(self.without_symbols(question, symbols))
         for fact in facts:
-            available.update(subject_terms(fact["text"]))
-            for name, aliases in FIELDS.items():
-                if contains(normal(name), normal(fact["text"])):
-                    available.update(subject_terms(" ".join(aliases)))
-        for symbol in symbols:
-            available.update(subject_terms(symbol + " " + COMPANIES.get(symbol, "")))
-        return requested <= available
+            available = subject_terms(fact["text"])
+            for key in self.fact_fields(fact):
+                available.update(subject_terms(" ".join((key, *FIELDS.get(key, ())))))
+            if not requested <= available:
+                return False
+        return True
 
     @staticmethod
     def validate_plan(packet, plan):
@@ -317,8 +446,9 @@ class AnswerHarness:
         question = question.strip()
         q = normal(question)
         symbols, unknown = symbols_in(question, known)
+        live_market = requests_live_market_data(q, [*symbols, *unknown])
         evidence_hash = sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        trace = {"retriever": "BM25 + phrase matches", "corpus_sha256": self.index.digest,
+        trace = {"retriever": "Notes BM25 + word and character TF-IDF", "corpus_sha256": self.index.digest,
                  "portfolio_evidence_sha256": evidence_hash, "snapshot_sha256": evidence_hash,
                  "tickers": symbols, "selected_count": len(rows), "retrieved_ids": [], "model": model}
 
@@ -326,7 +456,7 @@ class AnswerHarness:
             trace.update(decision="abstained", reason=message)
             return {"mode": "abstained", "text": message, "sources": [], "trace": trace}
 
-        def release(documents):
+        def release(documents, workbook_fallback=None):
             try:
                 packet = EvidencePacket.from_records(documents)
             except (TypeError, ValueError) as exc:
@@ -336,11 +466,16 @@ class AnswerHarness:
             trace["packet_sha256"] = sha256(json.dumps([asdict(doc) for doc in packet.records],
                                                      sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             offline = {"sentences": list(range(1, len(packet.pieces) + 1))}
+            if workbook_fallback is not None:
+                allowed = {row.id for row in workbook_fallback}
+                offline["sentences"] = [i for i, piece in enumerate(packet.pieces, 1) if piece.source_id in allowed]
             if model:
                 try:
                     candidate = propose(model, question, packet)
                     if observer is not None:
                         observer(packet, deepcopy(candidate))
+                    if workbook_fallback is not None and candidate == {"sentences": []}:
+                        return abstain("The local model found no course row that answered this question.")
                     trace.update(decision="accepted", reason="Model plan covers the required evidence.")
                     return self.publish(packet, candidate, "ollama", trace)
                 except (ValueError, KeyError, TypeError, OSError, HTTPException) as exc:
@@ -350,33 +485,24 @@ class AnswerHarness:
             trace.update(decision="accepted", reason="Published eligible source evidence.")
             return self.publish(packet, offline, "extractive", trace)
 
-        if self.workbook is not None:
-            trace["workbook_sha256"] = self.workbook.digest
-            trace["workbook_rows"] = []
-            trace["workbook_match"] = "none"
-            match = self.workbook.find(question)
-            if match:
-                trace["workbook_rows"] = [row.id for row in match.records]
-                trace["workbook_match"] = match.kind
-                if workbook_is_desk_question(q, symbols):
-                    trace["workbook_match"] = "desk_scope"
-                    # The course sometimes describes a different dashboard.
-                    # Continue through the normal snapshot scope/date/metric checks.
-                elif match.kind == "ambiguous":
-                    trace["retriever"] = "Course workbook question index"
-                    locations = ", ".join(row.source.rsplit(" · ", 1)[-1] for row in match.records[:5])
-                    return abstain("The matching workbook rows give different answers. Compare " + locations + ".")
-                else:
-                    # Verify the retrieval result against this immutable workbook before
-                    # presenting the answer. A workbook row is one complete cited unit.
-                    trace["retriever"] = "Course workbook question index"
-                    row = match.records[0]
-                    if self.workbook.catalog.get(row.id) != row:
-                        return abstain("The retrieved row does not match the loaded workbook.")
-                    return release([row])
-
         if not question:
             return abstain("Enter a question about a selected company or a financial concept.")
+        if self.workbook is not None:
+            trace.update(workbook_sha256=self.workbook.digest, workbook_rows=[], workbook_match="desk_scope")
+            if not live_market and not workbook_is_desk_question(q, [*symbols, *unknown], rows):
+                from workbook_evidence import assess
+                candidates = self.workbook.search(question)
+                decision = assess(question, candidates, self.workbook.catalog)
+                trace["workbook_candidates"] = [{"id": c.evidence.id, "score": round(c.score, 4)}
+                                                for c in candidates]
+                trace.update(workbook_match=decision.status, workbook_reason=decision.reason)
+                if decision.status in {"invalid", "ambiguous"}:
+                    return abstain(decision.reason)
+                if decision.rows:
+                    trace["retriever"] = "Workbook BM25 + TF-IDF + corpus LSA"
+                    trace["workbook_rows"] = [row.id for row in decision.rows]
+                    return release(decision.rows, workbook_fallback=decision.fallback_rows)
+
         missing = [s for s in symbols if s not in rows] + unknown
         if missing:
             return abstain("The selected portfolio does not include " + ", ".join(missing) + ". Add the ticker and its snapshot to ask about its fundamentals.")
@@ -386,13 +512,13 @@ class AnswerHarness:
         remaining_time = question
         if dates:
             scope = [rows[s] for s in symbols] if symbols else list(rows.values())
-            if not scope or len(set(dates)) != 1 or any(r.get("As of") != dates[0] for r in scope):
+            if not scope or len(set(dates)) != 1 or any(observation_date(r) != dates[0] for r in scope):
                 return abstain("The requested observation date does not match the selected snapshot.")
             remaining_time = remaining_time.replace(dates[0], "")
-        if re.search(r"\b(today|latest|live|tomorrow|yesterday|next (?:year|quarter|month|week)|forecast|will|predict|backtest|historical returns?|fiscal|quarter|20\d{2}|19\d{2})\b", normal(remaining_time)):
+        if live_market or re.search(r"\b(today|latest|right now|tomorrow|yesterday|next (?:year|quarter|month|week)|forecast|will|predict|backtest|historical returns?|fiscal|quarter|20\d{2}|19\d{2})\b", normal(remaining_time)):
             return abstain("This screen contains one fundamentals snapshot. It cannot establish the requested date, forecast or historical return.")
         facts = []
-        if symbols and len({rows[s].get("As of") for s in symbols}) > 1:
+        if symbols and len({observation_date(rows[s]) for s in symbols}) > 1:
             return abstain("The companies have different snapshot observation dates.")
         if symbols:
             for symbol in symbols:
@@ -404,7 +530,7 @@ class AnswerHarness:
                 if not fact:
                     return abstain(f"The selected snapshot has no matching field for this question about {symbol}. Ask for a displayed ratio or its screen label.")
                 facts.append(fact)
-        elif re.search(r"\b(long|short|neutral|unrated)\b", q) and re.search(r"\b(which|list|show|name|who)\b", q) and not re.search(r"\b(how|why|mean|chosen|formed)\b", q):
+        elif group_request(q):
             if not rows:
                 return abstain("Select stocks to see the current candidate lists.")
             for label in ("long", "short", "neutral", "unrated"):
@@ -416,7 +542,7 @@ class AnswerHarness:
         elif re.search(r"\b(highest|lowest|largest|smallest|best|worst|which company|which stock)\b", q):
             return abstain("Use the portfolio table to compare this metric, or name the tickers to see their reported values.")
         try:
-            notes = self.eligible_notes(question)
+            notes = self.eligible_notes(remaining_time, symbols, facts)
         except (KeyError, TypeError, ValueError) as exc:
             return abstain(f"Retrieved evidence failed its source check. {exc}")
         if not facts and not notes:

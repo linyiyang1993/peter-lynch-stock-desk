@@ -1,0 +1,308 @@
+{
+  "protocol": "Course workbook revision comparison and offline application regression, v1",
+  "sha256": {
+    "old_workbook": "1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82",
+    "new_workbook": "9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7",
+    "evaluation_script": "04bf0561fa915c7ed13aa7bd7d9f1cc888f20d1e4be8ce4a1b9c20e89ef1df42",
+    "application_sources": {
+      "assistant_engine.py": "dc35b3c1a03f6cfb5c54b8ea24433ea486bcc601bcf9cc728f97195f1fc88661",
+      "answer_harness.py": "b3b34606df532a962c817c9fc9052e39f8a0d234c9a03c315043f0ee1fff6479",
+      "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+      "workbook_schema.py": "81875ec2fda7fee85dbd76306a214397d49c94d253cc8cdc7d7fc4add3e1aa6d",
+      "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+      "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+      "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+      "ui.py": "aad5208ebbda5a0454b07c40339da37cb6af50ae14aa7ee31db1e8ef48e1b24d",
+      "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+      "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+    },
+    "registered_extension_panel": "e602cdcb05d818c47eb18cb051c0e8cad0db410159146f7eff652c2d962904a9",
+    "private_case_receipts": "0f407f572c218eb88364de22555ac48ad1da8202e01877985f7b049c20a8978d",
+    "private_original18_receipts": "2108d11d29c2f4dafc409cebc3ddb0389c48bcf3a8b1ed05bf25fb0200fbbf35",
+    "comparison_script": "ac2cee54ad98644d3721239257c7409001cba1c1f2b14dfa1bf77eca9150ca16"
+  },
+  "comparison": {
+    "Personal Life": {
+      "old_usable": 1000,
+      "new_usable": 1000,
+      "row_edits": []
+    },
+    "Strategy Development": {
+      "old_usable": 1000,
+      "new_usable": 1000,
+      "row_edits": []
+    },
+    "Timing": {
+      "old_usable": 1000,
+      "new_usable": 1000,
+      "row_edits": []
+    },
+    "Risk Management": {
+      "old_usable": 250,
+      "new_usable": 1000,
+      "row_edits": [
+        {
+          "operation": "insert",
+          "old_rows": [],
+          "new_rows": [
+            252,
+            1001
+          ]
+        }
+      ]
+    },
+    "Adaptability": {
+      "old_usable": 1000,
+      "new_usable": 1000,
+      "row_edits": []
+    },
+    "Psychology": {
+      "old_usable": 1052,
+      "new_usable": 1052,
+      "row_edits": []
+    }
+  },
+  "execution": {
+    "application": "LynchAssistant.ask",
+    "model": null,
+    "default_portfolio": true,
+    "generation_requests": 0
+  },
+  "duplicate_audit": {
+    "normalization": "Unicode NFKC, casefold, collapse whitespace",
+    "all_old_questions": {
+      "groups": 1,
+      "extra_rows": 1
+    },
+    "all_new_questions": {
+      "groups": 2,
+      "extra_rows": 2
+    },
+    "all_old_pairs": {
+      "groups": 0,
+      "extra_rows": 0
+    },
+    "all_new_pairs": {
+      "groups": 0,
+      "extra_rows": 0
+    },
+    "within_appended_questions": {
+      "groups": 0,
+      "extra_rows": 0
+    },
+    "appended_rows_with_preexisting_question": 1,
+    "appended_rows_with_preexisting_pair": 0,
+    "new_repeat_question_locations": [
+      "W2-R505",
+      "W4-R442"
+    ]
+  },
+  "population": {
+    "old": 5302,
+    "new": 6052,
+    "newly_added": 750
+  },
+  "new_exact": {
+    "tested": 750,
+    "passed": 749,
+    "dispositions": {
+      "correct": 749,
+      "abstained": 1
+    },
+    "failed_case_ids": [
+      "W4-R442"
+    ],
+    "single_citation_among_passes": 749,
+    "failed_trace_routes": {
+      "W4-R442": "ambiguous"
+    }
+  },
+  "reworded": {
+    "tested": 6,
+    "passed": 0,
+    "dispositions": {
+      "abstained": 6
+    },
+    "failed_case_ids": [
+      "p01",
+      "p02",
+      "p03",
+      "p04",
+      "p05",
+      "p06"
+    ],
+    "reference_row_ids": [
+      "W4-R257",
+      "W4-R415",
+      "W4-R618",
+      "W4-R790",
+      "W4-R892",
+      "W4-R1000"
+    ],
+    "target_in_top8": 0
+  },
+  "unsupported_controls": {
+    "tested": 4,
+    "passed": 4,
+    "dispositions": {
+      "correct": 4
+    },
+    "failed_case_ids": []
+  },
+  "original_18": {
+    "casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+    "with_updated_workbook": 18,
+    "without_workbook": 7,
+    "registered": 18,
+    "by_group": {
+      "verbatim": {
+        "cases": 8,
+        "passed": 8,
+        "content_correct": 8
+      },
+      "paraphrase": {
+        "cases": 3,
+        "passed": 3,
+        "content_correct": 3
+      },
+      "portfolio": {
+        "cases": 2,
+        "passed": 2,
+        "content_correct": 2
+      },
+      "boundary": {
+        "cases": 5,
+        "passed": 5,
+        "content_correct": 5
+      }
+    },
+    "failed_cases": []
+  },
+  "notes": [
+    "Data comparison uses value-only openpyxl rows including all columns, headers and blanks.",
+    "New positives require the full Excel answer with its original inline physical row citation.",
+    "An alternative source can fail the strict physical-row check even when independently relevant.",
+    "Exact workbook replay measures source lookup. Reworded and unsupported panels are small.",
+    "Answers are judged against provided course materials, not an external investment fact check."
+  ],
+  "before_revision_fixes": {
+    "new_exact": {
+      "tested": 750,
+      "passed": 748,
+      "dispositions": {
+        "correct": 748,
+        "abstained": 2
+      },
+      "failed_case_ids": [
+        "W4-R408",
+        "W4-R442"
+      ],
+      "single_citation_among_passes": 748,
+      "failed_trace_routes": {
+        "W4-R408": "desk_scope",
+        "W4-R442": "ambiguous"
+      },
+      "source_review": {
+        "W4-R408": "Ordinary verb matched the live-market route in a conceptual debt question.",
+        "W4-R442": "Same printed question as W2-R505. Both recommend comparing companies within an industry. Different supporting details triggered ambiguity."
+      }
+    },
+    "reworded": {
+      "tested": 6,
+      "passed": 0,
+      "dispositions": {
+        "abstained": 6
+      },
+      "failed_case_ids": [
+        "p01",
+        "p02",
+        "p03",
+        "p04",
+        "p05",
+        "p06"
+      ],
+      "reference_row_ids": [
+        "W4-R257",
+        "W4-R415",
+        "W4-R618",
+        "W4-R790",
+        "W4-R892",
+        "W4-R1000"
+      ],
+      "target_in_top8": 0,
+      "retrieval_and_publication": {
+        "unsupported": 6
+      }
+    },
+    "unsupported_controls": {
+      "tested": 4,
+      "passed": 4,
+      "dispositions": {
+        "correct": 4
+      },
+      "failed_case_ids": []
+    },
+    "original_18": {
+      "casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "with_updated_workbook": 18,
+      "without_workbook": 7,
+      "registered": 18,
+      "by_group": {
+        "verbatim": {
+          "cases": 8,
+          "passed": 8,
+          "content_correct": 8
+        },
+        "paraphrase": {
+          "cases": 3,
+          "passed": 3,
+          "content_correct": 3
+        },
+        "portfolio": {
+          "cases": 2,
+          "passed": 2,
+          "content_correct": 2
+        },
+        "boundary": {
+          "cases": 5,
+          "passed": 5,
+          "content_correct": 5
+        }
+      },
+      "failed_cases": []
+    },
+    "sha256": {
+      "old_workbook": "1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82",
+      "new_workbook": "9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7",
+      "evaluation_script": "04bf0561fa915c7ed13aa7bd7d9f1cc888f20d1e4be8ce4a1b9c20e89ef1df42",
+      "application_sources": {
+        "assistant_engine.py": "8237ee53ee64ec8f0ade46fb4f0b7301b63e0bf44d4cf0ac0cca601cc87280d7",
+        "answer_harness.py": "325baaab4a72508a8e08f08afbbb3c3d8bc9f73d5317aff2b6b1e7cae5e946e5",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_schema.py": "81875ec2fda7fee85dbd76306a214397d49c94d253cc8cdc7d7fc4add3e1aa6d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "4e937939f2df3ad970fdff083c7ae374369f68f67eca423851699f0e44f0b33a",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "registered_extension_panel": "e602cdcb05d818c47eb18cb051c0e8cad0db410159146f7eff652c2d962904a9",
+      "private_case_receipts": "0f6532922cf0e919fb13e41d2e8d1fbc88a46c24d6f22668159c985d1d999fbe",
+      "private_original18_receipts": "2108d11d29c2f4dafc409cebc3ddb0389c48bcf3a8b1ed05bf25fb0200fbbf35",
+      "diagnostics_script": "85c33c7d5a5ec939b30a849b4d35418df87205b69325e8f76a8f772cb88a4f13"
+    },
+    "public_summary_sha256": "2698f56504f5754c9f3261aadc88b91311af3fd91967a8270ed8c971095df900"
+  },
+  "after_revision_fixes": {
+    "evaluation_mode": "Identical programs, workbook files, prompts, grading and portfolio; application sources refrozen.",
+    "correctness_transitions_on_added_panel": [
+      {
+        "id": "W4-R408",
+        "previous_passed": false,
+        "final_passed": true
+      }
+    ],
+    "correctness_transitions_on_original_18": []
+  }
+}

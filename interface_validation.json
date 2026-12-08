@@ -1,0 +1,783 @@
+{
+  "protocol": "Three independently started Ollama servers per code and data revision. Fixed development panels of 18 desk questions, 8 note/stock questions and one custom-header import fixture. The fixture requires physical columns 3/1, the expected answer and a row citation.",
+  "batches": [
+    {
+      "revision": "initial row and column protocol",
+      "model": "qwen2.5:0.5b",
+      "model_digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "workbook_sha256": "1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82",
+      "workbook_casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "runner_sha256": "d3314a446bf54449067a9989d7eda1ec15165d4461a38c5ce4c2b4edb601c8e7",
+      "code_and_data_sha256": {
+        "assistant_engine.py": "7f7519884db7fc109ef4909df8405485fd36f27860be451300e859cd247a5470",
+        "answer_harness.py": "325baaab4a72508a8e08f08afbbb3c3d8bc9f73d5317aff2b6b1e7cae5e946e5",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_schema.py": "a73210db0ba7a88afeeb0f3771f431ab4c7258fa21fcf819ce311a2ee4e239d1",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "f811f61724d630df3247db94a7be498a9a5a8a661ee8ea44054915d72ef62042",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+        "requirements.txt": "316692d094e8086f4d1fdcc4141f3212bc6278ffb4c0e69e85a766a3af0f523e",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "trials": [
+        {
+          "job": "2090023_1",
+          "before": 7,
+          "after": 12,
+          "after_by_group": {
+            "verbatim": [
+              4,
+              8
+            ],
+            "paraphrase": [
+              1,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 7,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 1,
+            "bound_columns": [
+              null,
+              null
+            ]
+          }
+        },
+        {
+          "job": "2090023_2",
+          "before": 7,
+          "after": 12,
+          "after_by_group": {
+            "verbatim": [
+              4,
+              8
+            ],
+            "paraphrase": [
+              1,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 7,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 1,
+            "bound_columns": [
+              null,
+              null
+            ]
+          }
+        },
+        {
+          "job": "2090023_3",
+          "before": 7,
+          "after": 12,
+          "after_by_group": {
+            "verbatim": [
+              4,
+              8
+            ],
+            "paraphrase": [
+              1,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 7,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 1,
+            "bound_columns": [
+              null,
+              null
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "revision": "row ID with paired column selection",
+      "model": "qwen2.5:0.5b",
+      "model_digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "workbook_sha256": "1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82",
+      "workbook_casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "runner_sha256": "d3314a446bf54449067a9989d7eda1ec15165d4461a38c5ce4c2b4edb601c8e7",
+      "code_and_data_sha256": {
+        "assistant_engine.py": "e839c6eab7898ea62343c66c642218f9dac0b605822db01706adcee3b3473b68",
+        "answer_harness.py": "325baaab4a72508a8e08f08afbbb3c3d8bc9f73d5317aff2b6b1e7cae5e946e5",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_schema.py": "a73210db0ba7a88afeeb0f3771f431ab4c7258fa21fcf819ce311a2ee4e239d1",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "f811f61724d630df3247db94a7be498a9a5a8a661ee8ea44054915d72ef62042",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+        "requirements.txt": "316692d094e8086f4d1fdcc4141f3212bc6278ffb4c0e69e85a766a3af0f523e",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "trials": [
+        {
+          "job": "2090058_1",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "job": "2090058_2",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "job": "2090058_3",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "revision": "per-column roles with question direction",
+      "model": "qwen2.5:0.5b",
+      "model_digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "workbook_sha256": "1a67bed44ec8e6770446ca6abf7b8c9c385714d8a9767df53e468489873bcc82",
+      "workbook_casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "runner_sha256": "d3314a446bf54449067a9989d7eda1ec15165d4461a38c5ce4c2b4edb601c8e7",
+      "code_and_data_sha256": {
+        "assistant_engine.py": "0c94a6348b71c994d9f7ecf631a955c070ce5f27f02fda2680f8697905cf96a8",
+        "answer_harness.py": "325baaab4a72508a8e08f08afbbb3c3d8bc9f73d5317aff2b6b1e7cae5e946e5",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_schema.py": "8b4fb3acdb1dbc009327832028cb0dcf1b540a0c70075aa2f4a39de2cd8d301a",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "f811f61724d630df3247db94a7be498a9a5a8a661ee8ea44054915d72ef62042",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+        "requirements.txt": "316692d094e8086f4d1fdcc4141f3212bc6278ffb4c0e69e85a766a3af0f523e",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "trials": [
+        {
+          "job": "2090107_1",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              2
+            ]
+          }
+        },
+        {
+          "job": "2090107_2",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              2
+            ]
+          }
+        },
+        {
+          "job": "2090107_3",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": false,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "revision": "row-aligned response sample on updated workbook",
+      "model": "qwen2.5:0.5b",
+      "model_digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "workbook_sha256": "9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7",
+      "workbook_casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "runner_sha256": "d3314a446bf54449067a9989d7eda1ec15165d4461a38c5ce4c2b4edb601c8e7",
+      "code_and_data_sha256": {
+        "assistant_engine.py": "dc35b3c1a03f6cfb5c54b8ea24433ea486bcc601bcf9cc728f97195f1fc88661",
+        "answer_harness.py": "325baaab4a72508a8e08f08afbbb3c3d8bc9f73d5317aff2b6b1e7cae5e946e5",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_schema.py": "81875ec2fda7fee85dbd76306a214397d49c94d253cc8cdc7d7fc4add3e1aa6d",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "4e937939f2df3ad970fdff083c7ae374369f68f67eca423851699f0e44f0b33a",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+        "requirements.txt": "316692d094e8086f4d1fdcc4141f3212bc6278ffb4c0e69e85a766a3af0f523e",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "trials": [
+        {
+          "job": "2090170_1",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        },
+        {
+          "job": "2090170_2",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        },
+        {
+          "job": "2090170_3",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 5,
+            "after": 5,
+            "registered": 8,
+            "service_failures": 3
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "revision": "release",
+      "model": "qwen2.5:0.5b",
+      "model_digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "workbook_sha256": "9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7",
+      "workbook_casebook_sha256": "b1e6aaa511015541bbb0f5e2f80bda8268db1f585410fcad7c69750cd55fe949",
+      "runner_sha256": "d3314a446bf54449067a9989d7eda1ec15165d4461a38c5ce4c2b4edb601c8e7",
+      "code_and_data_sha256": {
+        "assistant_engine.py": "dc35b3c1a03f6cfb5c54b8ea24433ea486bcc601bcf9cc728f97195f1fc88661",
+        "answer_harness.py": "b3b34606df532a962c817c9fc9052e39f8a0d234c9a03c315043f0ee1fff6479",
+        "workbook_index.py": "527c778212b52d8b91ea9a1eaab9068b666434df9eb77c1cbe63f7a94902b51d",
+        "workbook_evidence.py": "89f63724471f20b3b5f3f53a67e361b0f0d3365eef6d2263c1367a7362711b6d",
+        "workbook_schema.py": "81875ec2fda7fee85dbd76306a214397d49c94d253cc8cdc7d7fc4add3e1aa6d",
+        "market.py": "5b02dae313a0f60bb192fbf6486df04822bcf4efa4236c26f0e29e957362eed3",
+        "ui.py": "aad5208ebbda5a0454b07c40339da37cb6af50ae14aa7ee31db1e8ef48e1b24d",
+        "workbook_eval.py": "f7cb1b73b02d845a23f09acad517e24b355d55e4a035ecb4c15f7a00648581bf",
+        "model_replay.py": "9e65777887a207a51009bffee0e4cce10ef9cfa98cbf0309a264c865cefbcda2",
+        "requirements.txt": "316692d094e8086f4d1fdcc4141f3212bc6278ffb4c0e69e85a766a3af0f523e",
+        "data/course_snapshot.csv": "a97380f25a59f753f1d98df09f6c4d348f3156259adfebef08d0525bfbba25c7",
+        "data/lynch_notes.jsonl": "fb687a80d315477eeb588832f30089c5099b00776b50f14a14474867abbee446"
+      },
+      "trials": [
+        {
+          "job": "2090246_1",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        },
+        {
+          "job": "2090246_2",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        },
+        {
+          "job": "2090246_3",
+          "before": 7,
+          "after": 18,
+          "after_by_group": {
+            "verbatim": [
+              8,
+              8
+            ],
+            "paraphrase": [
+              3,
+              3
+            ],
+            "portfolio": [
+              2,
+              2
+            ],
+            "boundary": [
+              5,
+              5
+            ]
+          },
+          "after_model_releases": 13,
+          "after_correct_abstentions": 5,
+          "after_fallbacks": 0,
+          "workbook_service_failures": 0,
+          "notes": {
+            "before": 8,
+            "after": 8,
+            "registered": 8,
+            "service_failures": 0
+          },
+          "column_mapping": {
+            "passed": true,
+            "model_requests": 1,
+            "service_failures": 0,
+            "bound_columns": [
+              3,
+              1
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "interrupted_batch": {
+    "same_code_and_workbook_as_release": true,
+    "stage": "Ollama startup before any question was scored",
+    "cause": "The Ollama executable was missing at its registered scratch path. The same runtime was restored from the verified local package before the release trials.",
+    "accounting": {
+      "2090230_1": {
+        "state": "FAILED",
+        "exit_code": "1:0",
+        "runtime_seconds": 4,
+        "start": "2026-12-07T19:26:19",
+        "end": "2026-12-07T19:26:23"
+      },
+      "2090230_2": {
+        "state": "FAILED",
+        "exit_code": "1:0",
+        "runtime_seconds": 4,
+        "start": "2026-12-07T19:26:41",
+        "end": "2026-12-07T19:26:45"
+      },
+      "2090230_3": {
+        "state": "FAILED",
+        "exit_code": "1:0",
+        "runtime_seconds": 2,
+        "start": "2026-12-07T19:26:41",
+        "end": "2026-12-07T19:26:43"
+      }
+    }
+  }
+}

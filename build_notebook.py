@@ -43,7 +43,7 @@ def build(path):
 
         In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update. The saved dashboard shows the default result before a kernel starts.
 
-        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install jupyterlab ipywidgets "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9" "openpyxl>=3.1,<4"`. The default evidence mode runs offline. To include the course Q&A, put your copy of `Peter Lynch Data.xlsx` beside the notebook or upload it in **Analyst chat**.
+        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install "jupyterlab>=4,<5" "ipywidgets>=8.1,<9" "jsonschema>=4.18,<5" "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9" "openpyxl>=3.1,<4"`. The default evidence mode runs offline. The desk first checks the course project's scratch copy at `data/Peter Lynch Data.xlsx`. For a local demo, place the updated `Peter Lynch Data (1).xlsx` beside the notebook. The older filename `Peter Lynch Data.xlsx` also works. Use **Analyst chat → Load Q&A Excel** to choose a workbook for this session.
 
         For model-assisted Q&A, run Ollama on the **same host as the notebook kernel**, install a local model with `ollama pull qwen2.5:0.5b`, then choose **Local Ollama** and enter that model name. The chat shows which mode produced each answer. [Ollama local API](https://docs.ollama.com/api/introduction)
         """),
@@ -63,13 +63,17 @@ def build(path):
 
         course_scratch = Path("/scratch") / getuser() / "projects" / "lynch_lab"
         default_root = course_scratch / "tmp" if course_scratch.parent.is_dir() else Path(tempfile.gettempdir())
-        scratch = Path(os.environ.get("LYNCH_SCRATCH", default_root)).expanduser()
+        scratch = Path(os.environ.get("LYNCH_SCRATCH", default_root)).expanduser().resolve()
         scratch.mkdir(parents=True, exist_ok=True)
+        previous_session = globals().get("_desk_session")
+        if previous_session is not None:
+            sys.path[:] = [p for p in sys.path if p != previous_session.name]
+            previous_session.cleanup()
         _desk_session = tempfile.TemporaryDirectory(prefix="lynch-desk-", dir=scratch)
         desk_dir = Path(_desk_session.name)
         sys.path.insert(0, str(desk_dir))
         for module in ("market", "assistant_engine", "ui", "test_market", "test_assistant", "test_ui",
-                       "answer_harness", "harness_eval", "model_replay", "workbook_index", "test_workbook"):
+                       "answer_harness", "harness_eval", "model_replay", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_notes", "test_workbook"):
             sys.modules.pop(module, None)
 
         @register_cell_magic
@@ -93,10 +97,12 @@ def build(path):
         """),
         include("market.py"),
         markdown("""
-        **RAG and harness.** The notebook fits a BM25 retrieval index from the bundled readings and looks up company facts in the active screen. Every question goes through AnswerHarness. It checks the request against the snapshot, freezes the eligible evidence, and verifies the model’s proposed sentence IDs and required facts before publishing a cited answer. Scope decisions and recovery are visible in the trace. In local-model mode Ollama selects the relevant evidence sentences and the harness verifies the selections before rendering. Unsupported requests and model failures appear explicitly in the UI. For questions about a named investor, the harness checks whether a passage supports the attribution and the requested topic together. The RAG work here is fitting the corpus index and grounding answers. Base model weights stay fixed.
+        **RAG and harness.** The notebook fits a BM25 retrieval index from the bundled readings and looks up company facts in the active screen. Every question goes through AnswerHarness. It checks the request against the snapshot, freezes the eligible evidence, and verifies the model’s proposed sentence IDs and required facts before publishing a cited answer. Scope decisions and recovery are visible in the trace. In local-model mode Ollama selects a workbook row ID or numbered stock and reading sentences. The harness verifies the selections before rendering. Unknown spreadsheet headers can use a local model to propose column roles; the full JSON Schema and registered physical column numbers validate the binding. Unsupported requests and model failures appear explicitly in the UI. For questions about a named investor, the harness checks whether a passage supports the attribution and the requested topic together. The RAG work here is fitting the corpus index and grounding answers. Base model weights stay fixed.
         """),
         include("answer_harness.py"),
+        include("workbook_schema.py"),
         include("workbook_index.py"),
+        include("workbook_evidence.py"),
         include("assistant_engine.py"),
         markdown("""
         **User interface.** Both tabs read the same active snapshot. A CSV import replaces the dataset in one operation. To use a custom symbol alongside Dow peers, supply all those rows in a single sourced and dated CSV. Change the basket and press **Apply selection** to refit. The dashboard clears answers from the previous selection.
@@ -110,13 +116,9 @@ def build(path):
         **Stock screen** opens on the course Dow universe. **Analyst chat** accepts questions in English and shows the source passages and harness trace under each answer. Run the cell below in a live kernel to use the controls."""),
         code("""
         from IPython.display import display
-        from assistant_engine import LynchAssistant
         from ui import Dashboard, snapshot_html
 
-        course_file = "Peter Lynch Data.xlsx"
-        workbook = next((p for p in (Path.cwd() / course_file, course_scratch / "data" / course_file)
-                         if p.is_file()), None)
-        desk = Dashboard(assistant=LynchAssistant(workbook=workbook))
+        desk = Dashboard()
         # HTML is also supplied for exported notebooks without a widget manager.
         bundle = desk.view._repr_mimebundle_()
         bundle["text/html"] = snapshot_html(desk.frame, desk.selected)
@@ -146,11 +148,12 @@ def build(path):
         Run these cells after changing a source note, screening rule or UI control. The checks exercise numeric values and units, cluster labels, missing-data handling, stock selection, citations, model failures and widget state. The model transport contract tests use controlled responses and run without network access.
         """),
         include("test_market.py"), include("test_assistant.py"), include("test_ui.py"), include("test_workbook.py"),
+        include("test_workbook_schema.py"), include("test_notes.py"),
         code("""
         import unittest
-        import test_market, test_assistant, test_ui, test_workbook
+        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes
         suites = [unittest.defaultTestLoader.loadTestsFromModule(m)
-                  for m in (test_market, test_assistant, test_ui, test_workbook)]
+                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes)]
         result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(unittest.TestSuite(suites))
         assert result.wasSuccessful(), "Open the failures above before presenting."
         """, name="regression-harness"),
@@ -184,24 +187,13 @@ def build(path):
         print({k: v for k, v in live.items() if k != "results"})
         ```
         """),
-        markdown("""
-        ### What the frozen reference systems contributed
-
-        The inspected Assignment 4 release is **candidate 09, rev561** (fingerprint `eb242fe58f78`, source archive SHA-256 `0d43d7fe8301`). The 240 registered files match the preserved candidate. Its summary gate derives figures from the retrieval receipts and binds the requested comparison before publication. The Lynch harness uses the same principle for required ticker, metric, unit and citation coverage.
-
-        Assignment 5's frozen A baseline is **`g3-freeze-1207c`** (commit `c3c6e74b0d42`). Its amount model distinguishes ratios, percentages and percentage-point changes and retains metric, entity and period. Its signed B-line **v25** product (commit `e205221251a2`) descends directly from that A baseline. Its statement report checks source spans and operands before a statement can be certified, and limits what is passed to the writer. The Lynch adaptation binds each displayed value to its company and observation date and restricts final wording to evidence in the current packet. This desk has no filing-period or multi-year price series.
-
-        The later LangGraph migration report labels `375fefc2` a candidate against the same A baseline. The paired evaluation uses only the Lynch corpus and stock snapshot. The public course example independently illustrates separate ingestion, retrieval, generation and evaluation stages.
-
-        The course snapshot cannot supply a historical PEG for a specific stock because it lacks a P/E multiple and a matching growth estimate. The chatbot can explain PEG using the reading notes. The stock screen uses sales yield as its observable value proxy. [Course reference repository at the inspected revision](https://github.com/trivikram-bhavesh-budhabhatti/CSYE7380/tree/dc8b055c2c8d3c67d1d4a09523ccfee0d71a2b26)
-        """),
     ]
     receipt_path = ROOT / "validation_summary.json"
     if receipt_path.exists():
         check = json.loads(receipt_path.read_text())
         if all(hashlib.sha256((ROOT / filename).read_bytes()).hexdigest() == fingerprint
                for filename, fingerprint in check["paired_source_sha256"].items()):
-            sections.insert(-1, markdown(f"""
+            sections.append(markdown(f"""
             ### Measured result on the registered questions
 
             On job `{check['job_id']}`, the local `{check['model']}` model produced a plan for

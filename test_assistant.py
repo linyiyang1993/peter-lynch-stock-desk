@@ -1,7 +1,7 @@
 """Offline regression and local-generation contract checks. Run with python -m unittest test_assistant."""
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from assistant_engine import LynchAssistant
 
@@ -66,10 +66,68 @@ class RagChecks(unittest.TestCase):
         self.assertIn("22.52%", answer["text"])
         self.assertEqual(self.bot.ask("What was AAPL's ROA on 2024-01-11?", dated)["mode"], "abstained")
 
+    def test_source_metadata_aliases_and_conflicting_dates(self):
+        row = {"Operating margin": "21.00%", "as_of": "2024-06-30", "source": "Uploaded"}
+        query = "What was AAPL's operating margin on 2024-06-30?"
+        reply = self.bot.ask(query, {"AAPL": row})
+        self.assertIn("21.00%", reply["text"])
+        self.assertEqual(reply["sources"][0]["source"], "Uploaded")
+        self.assertEqual(self.bot.ask(query, {"AAPL": dict(row, **{"As of": "2020-06-30"})})["mode"], "abstained")
+
     def test_invalid_local_port_explained(self):
         with patch.dict("os.environ", {"LYNCH_OLLAMA_PORT": "65536"}):
             answer = self.ask("What is PEG?", model="unit-test")
         self.assertIn("LYNCH_OLLAMA_PORT", answer["trace"]["fallback_reason"])
+
+    def test_local_http_client_uses_legacy_default_or_configured_loopback_port(self):
+        for environment, port in [({}, 11434), ({"LYNCH_OLLAMA_PORT": "49123"}, 49123)]:
+            with self.subTest(port=port), patch.dict("os.environ", environment, clear=True), \
+                    patch("assistant_engine.HTTPConnection") as connect:
+                responses = []
+                for body in ({"model_info": {"general.architecture": "test"}},
+                             {"message": {"content": '{"sentences":[1]}'}}):
+                    response = Mock(status=200)
+                    response.read.return_value = json.dumps(body).encode()
+                    responses.append(response)
+                transport = connect.return_value
+                transport.getresponse.side_effect = responses
+                answer = self.ask("What is PEG?", model="unit-test")
+                self.assertEqual(answer["mode"], "ollama")
+                self.assertEqual([call.args for call in connect.call_args_list],
+                                 [("127.0.0.1", port), ("127.0.0.1", port)])
+                self.assertEqual([call.args[:2] for call in transport.request.call_args_list],
+                                 [("POST", "/api/show"), ("POST", "/api/chat")])
+                self.assertEqual(transport.close.call_count, 2)
+
+    def test_model_wire_contract_follows_the_evidence_source(self):
+        from test_workbook import make_workbook
+
+        birth = "When was Peter Lynch born?"
+        bot = LynchAssistant(workbook=make_workbook([[birth, "January 19, 1944.", "Biography"]]))
+        for question, plan, schema_key, mode, citation in [
+            (birth, {"row_id": "W1-R2"}, "row_id", "ollama", "W1-R2"),
+            (birth, {"row_id": "NO_EVIDENCE"}, "row_id", "abstained", None),
+            (birth, {"row_id": "W9-R99"}, "row_id", "extractive-fallback", "W1-R2"),
+            (birth, {"row_id": True}, "row_id", "extractive-fallback", "W1-R2"),
+            (birth, {"sentences": [1]}, "row_id", "extractive-fallback", "W1-R2"),
+            ("What is PEG?", {"sentences": [1]}, "sentences", "ollama", "K02"),
+            ("What is AAPL's operating margin?", {"sentences": [1, 2]}, "sentences", "ollama", "S-AAPL"),
+        ]:
+            with self.subTest(question=question, plan=plan), patch("assistant_engine._local_request") as transport:
+                transport.side_effect = [{"model_info": {"general.architecture": "fixture"}},
+                                         {"message": {"content": json.dumps(plan)}}]
+                reply = bot.ask(question, self.portfolio, model="unit-test")
+                self.assertEqual(reply["mode"], mode, reply["text"])
+                path, payload = transport.call_args.args
+                self.assertEqual(path, "/api/chat")
+                self.assertFalse(payload["stream"])
+                self.assertEqual(payload["format"]["required"], [schema_key])
+                if citation:
+                    self.assertIn(f"[{citation}]", reply["text"])
+                else:
+                    self.assertEqual(reply["sources"], [])
+                if mode == "extractive-fallback":
+                    self.assertTrue(reply["trace"]["fallback_reason"])
 
     def test_current_portfolio_only(self):
         self.assertIn("AAPL.", self.ask("List the long candidates")["text"])

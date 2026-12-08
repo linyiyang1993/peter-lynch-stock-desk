@@ -10,9 +10,7 @@ import json
 from pathlib import Path
 import re
 import unicodedata
-from unittest.mock import patch
 
-import assistant_engine
 from assistant_engine import LynchAssistant
 from market import DEFAULT_SYMBOLS, load_snapshot, screen
 from ui import stock_evidence
@@ -121,26 +119,12 @@ def _score(case, answer):
 
 
 def _arm(assistant, case, stocks, model):
-    requests = Counter()
-    failures = []
     proposals = []
-    real_request = assistant_engine._local_request
-
-    # Count actual requests at the transport boundary and delegate them unchanged.
-    # An unreachable Ollama, an invalid plan and a scope abstention remain distinguishable.
-    def measured_request(path, payload):
-        requests[path] += 1
-        try:
-            return real_request(path, payload)
-        except Exception:
-            failures.append(path)
-            raise
-
     def capture(packet, plan):
         proposals.append(plan)
 
-    with patch.object(assistant_engine, "_local_request", measured_request):
-        reply = assistant.ask(case.question, stocks, universe=DEFAULT_SYMBOLS, model=model, observer=capture)
+    reply = assistant.ask(case.question, stocks, universe=DEFAULT_SYMBOLS, model=model, observer=capture)
+    runtime = reply["trace"].get("deep_agent", {})
     content, passed = _score(case, reply)
     trace = reply["trace"]
     return {
@@ -148,8 +132,8 @@ def _arm(assistant, case, stocks, model):
         "decision": trace.get("decision"), "reason": trace.get("reason"),
         "sources": [{"id": s["id"], "source": s["source"]} for s in reply["sources"]],
         "text": reply["text"], "workbook_match": trace.get("workbook_match"),
-        "chat_requests": requests["/api/chat"], "preflight_requests": requests["/api/show"],
-        "proposals": len(proposals), "observed_plans": proposals, "service_failure": bool(failures),
+        "chat_requests": runtime.get("model_requests", 0), "preflight_requests": runtime.get("preflight_requests", 0),
+        "proposals": len(proposals), "observed_plans": proposals, "service_failure": bool(runtime.get("service_failure")),
     }
 
 

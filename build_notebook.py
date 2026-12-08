@@ -43,9 +43,9 @@ def build(path):
 
         In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update. The saved dashboard shows the default result before a kernel starts.
 
-        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install "jupyterlab>=4,<5" "ipywidgets>=8.1,<9" "jsonschema>=4.18,<5" "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9" "openpyxl>=3.1,<4"`. The default evidence mode runs offline. The desk first checks the course project's scratch copy at `data/Peter Lynch Data.xlsx`. For a local demo, place the updated `Peter Lynch Data (1).xlsx` beside the notebook. The older filename `Peter Lynch Data.xlsx` also works. Use **Analyst chat → Load Q&A Excel** to choose a workbook for this session.
+        The notebook contains the application, course snapshot, attributed readings and regression suite. Install the package versions in the accompanying requirements.txt. The default evidence mode runs offline. The desk first checks the course project's scratch copy at `data/Peter Lynch Data.xlsx`. For a local demo, place the updated `Peter Lynch Data (1).xlsx` beside the notebook. The older filename `Peter Lynch Data.xlsx` also works. Use **Analyst chat → Load Q&A Excel** to choose a workbook for this session.
 
-        For model-assisted Q&A, run Ollama on the **same host as the notebook kernel**, install a local model with `ollama pull qwen2.5:0.5b`, then choose **Local Ollama** and enter that model name. The chat shows which mode produced each answer. [Ollama local API](https://docs.ollama.com/api/introduction)
+        For model-assisted Q&A, run Ollama on the **same host as the notebook kernel**, install a local model with `ollama pull qwen2.5:0.5b`, then choose **Deep Agent · Local Ollama** and enter that model name. The chat shows which mode produced each answer. [Ollama local API](https://docs.ollama.com/api/introduction)
         """),
         markdown("""
         ### Implementation and inputs
@@ -73,7 +73,7 @@ def build(path):
         desk_dir = Path(_desk_session.name)
         sys.path.insert(0, str(desk_dir))
         for module in ("market", "assistant_engine", "ui", "test_market", "test_assistant", "test_ui",
-                       "answer_harness", "harness_eval", "model_replay", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_notes", "test_workbook"):
+                       "desk_evidence", "lynch_graph", "lynch_deep_agent", "workbook_semantic", "test_lynch_graph", "test_deep_agent", "fva_parallel", "harness_eval", "model_replay", "workbook_eval", "graph_eval", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_workbook_semantic", "test_notes", "test_workbook"):
             sys.modules.pop(module, None)
 
         @register_cell_magic
@@ -97,9 +97,13 @@ def build(path):
         """),
         include("market.py"),
         markdown("""
-        **RAG and harness.** The notebook fits a BM25 retrieval index from the bundled readings and looks up company facts in the active screen. Every question goes through AnswerHarness. It checks the request against the snapshot, freezes the eligible evidence, and verifies the model’s proposed sentence IDs and required facts before publishing a cited answer. Scope decisions and recovery are visible in the trace. In local-model mode Ollama selects a workbook row ID or numbered stock and reading sentences. The harness verifies the selections before rendering. Unknown spreadsheet headers can use a local model to propose column roles; the full JSON Schema and registered physical column numbers validate the binding. Unsupported requests and model failures appear explicitly in the UI. For questions about a named investor, the harness checks whether a passage supports the attribution and the requested topic together. The RAG work here is fitting the corpus index and grounding answers. Base model weights stay fixed.
+        **Retrieval and verification.** The financial verification workflow runs intake, reading, evidence checks and publication through LangGraph. The offline mode retrieves evidence directly. In **Deep Agent · Local Ollama** mode the model calls `lookup_evidence` and `select_evidence`. Selected positions must refer to the returned passages. Open the trace under an answer to inspect the nodes and tool calls. Each selected passage is checked against the original source. The course workbook, snapshot and reading notes serve different kinds of questions.
         """),
-        include("answer_harness.py"),
+        include("desk_evidence.py"),
+        include("fva_parallel.py"),
+        include("lynch_graph.py"),
+        include("lynch_deep_agent.py"),
+        include("workbook_semantic.py"),
         include("workbook_schema.py"),
         include("workbook_index.py"),
         include("workbook_evidence.py"),
@@ -148,19 +152,34 @@ def build(path):
         Run these cells after changing a source note, screening rule or UI control. The checks exercise numeric values and units, cluster labels, missing-data handling, stock selection, citations, model failures and widget state. The model transport contract tests use controlled responses and run without network access.
         """),
         include("test_market.py"), include("test_assistant.py"), include("test_ui.py"), include("test_workbook.py"),
-        include("test_workbook_schema.py"), include("test_notes.py"),
+        include("test_workbook_schema.py"), include("test_workbook_semantic.py"), include("test_notes.py"), include("test_deep_agent.py"), include("test_lynch_graph.py"),
         code("""
         import unittest
-        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes
+        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph
         suites = [unittest.defaultTestLoader.loadTestsFromModule(m)
-                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes)]
-        result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(unittest.TestSuite(suites))
+                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph)]
+        # Async regression cases own their event loop; the IPython kernel has its own.
+        from concurrent.futures import ThreadPoolExecutor
+        runner = unittest.TextTestRunner(stream=sys.stdout, verbosity=1)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            result = worker.submit(runner.run, unittest.TestSuite(suites)).result()
         assert result.wasSuccessful(), "Open the failures above before presenting."
         """, name="regression-harness"),
         markdown("""
         ### What does the harness change?
 
         **Paired publication checks.** In both arms the question, evidence and model proposal are identical. The baseline renders the requested evidence IDs directly. The production harness verifies the plan and binds required facts before publication. The replay below includes ordinary proposals and deliberate faults, which are reported separately.
+        """),
+        include("workbook_eval.py"),
+        include("graph_eval.py"),
+        markdown("""
+        **Replay the six Risk Management paraphrases.** Place the 6,052-row course workbook beside the notebook. From the repository, run `python workbook_semantic.py --prepare` once to download the pinned encoder and reranker. With the workbook and weights available, run the following in a new cell. The report also includes four unsupported requests, the 18 original desk questions and eleven stock or reading examples. Start local Ollama and pass `model="qwen2.5:0.5b"` to check the Deep Agent's tool calls.
+
+        ```python
+        from graph_eval import run
+        result = run("Peter Lynch Data (1).xlsx")
+        print({key: value for key, value in result.items() if key != "rows"})
+        ```
         """),
         include("harness_eval.py"),
         include("model_replay.py"),
@@ -179,7 +198,7 @@ def build(path):
 
         """, name="paired-fault-replay"),
         markdown("""
-        **Repeat the live-model comparison.** With a local Ollama service on the kernel host, run the following code in a new cell. It makes one model call per case, retains the raw proposal, and scores the two renderings against ticker-bound facts or sourced definitions. Each question has equal weight. Service failures are recorded separately.
+        **Repeat the live-model comparison.** With a local Ollama service on the kernel host, run the following code in a new cell. It runs the local agent for each case, retains the raw proposal, and scores the two renderings against ticker-bound facts or sourced definitions. Each question has equal weight. Service failures are recorded separately.
 
         ```python
         from model_replay import run
@@ -191,7 +210,7 @@ def build(path):
     receipt_path = ROOT / "validation_summary.json"
     if receipt_path.exists():
         check = json.loads(receipt_path.read_text())
-        if all(hashlib.sha256((ROOT / filename).read_bytes()).hexdigest() == fingerprint
+        if all((ROOT / filename).is_file() and hashlib.sha256((ROOT / filename).read_bytes()).hexdigest() == fingerprint
                for filename, fingerprint in check["paired_source_sha256"].items()):
             sections.append(markdown(f"""
             ### Measured result on the registered questions

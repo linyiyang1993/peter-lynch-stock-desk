@@ -79,55 +79,29 @@ class RagChecks(unittest.TestCase):
             answer = self.ask("What is PEG?", model="unit-test")
         self.assertIn("LYNCH_OLLAMA_PORT", answer["trace"]["fallback_reason"])
 
-    def test_local_http_client_uses_legacy_default_or_configured_loopback_port(self):
+    def test_import_mapping_uses_configured_loopback_port(self):
+        from assistant_engine import local_structured_request
         for environment, port in [({}, 11434), ({"LYNCH_OLLAMA_PORT": "49123"}, 49123)]:
             with self.subTest(port=port), patch.dict("os.environ", environment, clear=True), \
                     patch("assistant_engine.HTTPConnection") as connect:
                 responses = []
                 for body in ({"model_info": {"general.architecture": "test"}},
-                             {"message": {"content": '{"sentences":[1]}'}}):
+                             {"message": {"content": '{"C1":"answer"}'}}):
                     response = Mock(status=200)
                     response.read.return_value = json.dumps(body).encode()
                     responses.append(response)
                 transport = connect.return_value
                 transport.getresponse.side_effect = responses
-                answer = self.ask("What is PEG?", model="unit-test")
-                self.assertEqual(answer["mode"], "ollama")
+                self.assertEqual(local_structured_request("fixture", {}, "map", {}), {"C1": "answer"})
                 self.assertEqual([call.args for call in connect.call_args_list],
                                  [("127.0.0.1", port), ("127.0.0.1", port)])
-                self.assertEqual([call.args[:2] for call in transport.request.call_args_list],
-                                 [("POST", "/api/show"), ("POST", "/api/chat")])
                 self.assertEqual(transport.close.call_count, 2)
 
-    def test_model_wire_contract_follows_the_evidence_source(self):
-        from test_workbook import make_workbook
-
-        birth = "When was Peter Lynch born?"
-        bot = LynchAssistant(workbook=make_workbook([[birth, "January 19, 1944.", "Biography"]]))
-        for question, plan, schema_key, mode, citation in [
-            (birth, {"row_id": "W1-R2"}, "row_id", "ollama", "W1-R2"),
-            (birth, {"row_id": "NO_EVIDENCE"}, "row_id", "abstained", None),
-            (birth, {"row_id": "W9-R99"}, "row_id", "extractive-fallback", "W1-R2"),
-            (birth, {"row_id": True}, "row_id", "extractive-fallback", "W1-R2"),
-            (birth, {"sentences": [1]}, "row_id", "extractive-fallback", "W1-R2"),
-            ("What is PEG?", {"sentences": [1]}, "sentences", "ollama", "K02"),
-            ("What is AAPL's operating margin?", {"sentences": [1, 2]}, "sentences", "ollama", "S-AAPL"),
-        ]:
-            with self.subTest(question=question, plan=plan), patch("assistant_engine._local_request") as transport:
-                transport.side_effect = [{"model_info": {"general.architecture": "fixture"}},
-                                         {"message": {"content": json.dumps(plan)}}]
-                reply = bot.ask(question, self.portfolio, model="unit-test")
-                self.assertEqual(reply["mode"], mode, reply["text"])
-                path, payload = transport.call_args.args
-                self.assertEqual(path, "/api/chat")
-                self.assertFalse(payload["stream"])
-                self.assertEqual(payload["format"]["required"], [schema_key])
-                if citation:
-                    self.assertIn(f"[{citation}]", reply["text"])
-                else:
-                    self.assertEqual(reply["sources"], [])
-                if mode == "extractive-fallback":
-                    self.assertTrue(reply["trace"]["fallback_reason"])
+    def test_graph_rejects_model_plan_without_retrieving(self):
+        with patch("assistant_engine.run_deep_agent", return_value={"sentences": [1]}):
+            reply = self.ask("What is PEG?", model="fixture")
+        self.assertEqual(reply["mode"], "extractive-fallback")
+        self.assertIn("without using the evidence tool", reply["trace"]["fallback_reason"])
 
     def test_current_portfolio_only(self):
         self.assertIn("AAPL.", self.ask("List the long candidates")["text"])
@@ -141,16 +115,14 @@ class RagChecks(unittest.TestCase):
         bad = [{"sentences": [1]}, {"sentences": [2]}, {"sentences": [1, 1, 2]}, {"sentences": [999]}, {"sentences": []}, {"sentences": [True]},
                {"claims": ["invented value 80%"]}, {"sentences": [1], "text": "80%"}]
         for plan, expected in [(legal, "ollama")] + [(v, "extractive-fallback") for v in bad]:
-            with self.subTest(plan=plan), patch("assistant_engine._local_request") as transport:
-                transport.side_effect = [
-                    {"model_info": {"general.architecture": "test"}},
-                    {"message": {"content": json.dumps(plan)}},
-                ]
+            def propose(model, question, retrieve, *, trace):
+                self.assertIsNotNone(retrieve())
+                return plan
+            with self.subTest(plan=plan), patch("assistant_engine.run_deep_agent", side_effect=propose):
                 answer = self.ask(question, model="unit-test")
                 self.assertEqual(answer["mode"], expected)
                 self.assertIn("34.46%", answer["text"])
                 self.assertNotIn("80%", answer["text"])
-                self.assertEqual([call.args[0] for call in transport.call_args_list], ["/api/show", "/api/chat"])
 
     def test_evidence_must_support_the_specific_subject_and_attribution(self):
         unsupported = (
@@ -204,9 +176,10 @@ class RagChecks(unittest.TestCase):
         def observer(packet, plan):
             self.assertIsInstance(packet.pieces, tuple)
             plan["sentences"][:] = [1, 2]
-        with patch("assistant_engine._local_request") as transport:
-            transport.side_effect = [{"model_info":{"name":"test"}},
-                                     {"message":{"content":'{"sentences":[2]}'}}]
+        def propose(model, question, retrieve, *, trace):
+            retrieve()
+            return {"sentences": [2]}
+        with patch("assistant_engine.run_deep_agent", side_effect=propose):
             answer = self.bot.ask("What is PEG?", model="test", observer=observer)
         self.assertEqual(answer["trace"]["decision"], "fallback")
         self.assertIn("omits a required", answer["trace"]["reason"])
@@ -227,12 +200,13 @@ class RagChecks(unittest.TestCase):
                     {"model_info": {"general.architecture": "test"}},
                     {"message": {"content": '{"sentences":[1]}'}},
                 ]
-                self.assertEqual("ollama", self.ask("What is PEG?", model="unit-test")["mode"])
+                from assistant_engine import local_structured_request
+                local_structured_request("fixture", {}, "map", {})
                 options = transport.call_args_list[-1].args[1]["options"]
                 self.assertEqual(options.get("num_thread"), expected)
 
     def test_model_unavailable_falls_back(self):
-        with patch("assistant_engine._local_request", side_effect=ConnectionRefusedError):
+        with patch("assistant_engine.run_deep_agent", side_effect=ConnectionRefusedError):
             answer = self.ask("What is PEG?", model="unavailable")
         self.assertEqual(answer["mode"], "extractive-fallback")
         self.assertIn("fallback_reason", answer["trace"])

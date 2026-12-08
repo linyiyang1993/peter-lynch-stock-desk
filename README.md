@@ -36,9 +36,9 @@ Choose **Run → Run All Cells** in JupyterLab, then scroll to **Stock desk**. T
 | --- | --- | --- |
 | Interactive UI | Python 3.11+, JupyterLab, IPython, ipywidgets, HTML/CSS and inline SVG | Widget callbacks update the selected tickers, value–quality scatterplot, fundamentals table and analyst chat. File uploads and source citations share the same notebook session. [Dashboard](ui.py) |
 | Data preparation | pandas, NumPy, openpyxl, jsonschema | Validates and formats a fundamentals CSV. Reads the course XLSX in read-only mode and preserves each usable answer's original sheet and row, including numeric answers and rows after blanks. [Stock loader](market.py) · [Excel importer](workbook_index.py) |
-| Retrieval-augmented QA | BM25, word and character TF-IDF, and workbook-trained LSA | Ranks candidates from note titles and full passages. Searches both spreadsheet questions and their answers, retaining physical source rows. For company metrics, retrieves the displayed values and units from the active stock selection. [Note retriever](assistant_engine.py) · [Workbook index](workbook_index.py) |
-| Local model inference | Ollama HTTP API, Qwen2.5 0.5B, JSON Schema | In local-model mode, the model selects a cited workbook row by its physical ID or selects numbered evidence sentences for notes and stock facts. Offline mode renders retrieved evidence directly. Both use the same publication checks. [Model client](assistant_engine.py) |
-| Answer validation | Custom Python `AnswerHarness`, immutable evidence records, SHA-256 | Checks the source, company, date and required facts. Accepts a valid model selection, recovers from an invalid one using cited evidence, or abstains when sources are insufficient. The chat exposes the decision trace. [Harness](answer_harness.py) |
+| Retrieval-augmented QA | BM25, word and character TF-IDF, local E5 embeddings and MiniLM passage reranking | Ranks candidates from note titles and full passages. Searches both spreadsheet questions and their answers, retaining physical source rows. For company metrics, retrieves the displayed values and units from the active stock selection. [Note retriever](assistant_engine.py) · [Workbook index](workbook_index.py) |
+| Local model inference | Deep Agents 0.7.40, LangChain Ollama 1.2.0 | Runs the evidence lookup and selection tools against a local model. The graph checks the selected positions against the returned records and renders their citations. [Model tools](lynch_deep_agent.py) |
+| Answer validation | LangGraph 1.2.20, Deep Agents 0.7.40, immutable evidence records, SHA-256 | Checks the source, company, date and required facts. Accepts a valid model selection, recovers from an invalid one using cited evidence, or abstains when sources are insufficient. The chat exposes the decision trace. [Workflow](lynch_graph.py) · [Evidence checks](desk_evidence.py) |
 | Quantitative stock screening | scikit-learn KMeans, peer-relative min–max scaling | Builds value from sales yield and quality from return on assets and operating margin. Fits four clusters with seed 100 and 20 initializations, then ranks their centroids to identify long and short candidates. [Screen](market.py) |
 | Evaluation and reproducibility | Python unittest, paired evaluations, Slurm for repeated model runs | Tests the UI, numeric facts, row citations and missing evidence. Replays faulty model plans and compares the same questions with the Excel corpus loaded and unloaded. The notebook and offline tests run locally. [Regression tests](test_workbook.py) · [Fault replay](harness_eval.py) · [Workbook evaluation](workbook_eval.py) |
 
@@ -50,6 +50,10 @@ The RAG training step fits the retrieval index on the available passages. Qwen u
 2. In **Analyst chat**, ask **What is Apple's operating margin?** The snapshot records 0.34459, displayed as **34.46%**. Expand **Evidence** to inspect the cited row and the reading that defines operating margin.
 3. Ask **Why is AAPL a short candidate?** with the default selection. Then open **Edit stock selection or load a snapshot**, remove tickers and apply the selection. The screen recomputes the scores and cluster ranks using the remaining peers.
 
+### Prepare the workbook retriever
+
+From the installed project environment, run `python workbook_semantic.py --prepare` once. This downloads the pinned CPU encoder and reranker. Set `LYNCH_SEMANTIC_DIR` to use an existing model directory. The course Excel file stays on your machine. Without the prepared models the workbook uses its lexical index. [Weights and checksums](workbook_semantic.py)
+
 ### Optional local model
 
 Install Ollama on the **same host as the Jupyter kernel**. Start the Ollama app or, when running it manually, start `ollama serve` in a separate terminal. Once the server is running, download the model in another terminal. [Ollama setup](https://docs.ollama.com/quickstart)
@@ -58,15 +62,15 @@ Install Ollama on the **same host as the Jupyter kernel**. Start the Ollama app 
 ollama pull qwen2.5:0.5b
 ```
 
-In **Analyst chat**, select **Local Ollama**, enter `qwen2.5:0.5b`, and ask a question. The kernel connects to `127.0.0.1:11434` by default. For a custom port such as `11435`, configure `OLLAMA_HOST=127.0.0.1:11435` for the server and the Ollama CLI. Set `LYNCH_OLLAMA_PORT=11435` in the environment that launches Jupyter. [Ollama server configuration](https://docs.ollama.com/faq)
+In **Analyst chat**, select **Deep Agent · Local Ollama**, enter `qwen2.5:0.5b`, and ask a question. The kernel connects to `127.0.0.1:11434` by default. For a custom port such as `11435`, configure `OLLAMA_HOST=127.0.0.1:11435` for the server and the Ollama CLI. Set `LYNCH_OLLAMA_PORT=11435` in the environment that launches Jupyter. [Ollama server configuration](https://docs.ollama.com/faq)
 
 ## Data and custom portfolios
 
 The course snapshot preserves the 30 original Yahoo Finance fields printed for the 20 visible stocks in the assignment notebook. Missing values remain blank. The handout omits the observation date. The chat corpus contains 16 attributed teaching notes on Lynch's approach, financial ratios and the screen. Each note includes its source, searchable phrases and a stable ID. [Course snapshot](data/course_snapshot.csv) · [Reading notes and references](data/lynch_notes.jsonl)
 
-The harness in this project is the Python class `AnswerHarness`. Its version follows the repository's Git commit. `LynchAssistant.ask()` calls `AnswerHarness.answer()` directly to check the evidence and decide whether to publish a model selection, fall back to source text or abstain. During import, `workbook_schema.bind_sheet()` assigns the workbook columns. [Chat entry point](assistant_engine.py) · [Answer checks](answer_harness.py) · [Column binding](workbook_schema.py)
+The stock desk runs a compiled LangGraph 1.2.20 workflow. The completed-submission route adapts the merged Financial Verification Agent release `e51c5c31`: intake, read, evidence cards, publication. The original ordered parallel branch helper verifies cited excerpts against the retrieved source records. Local Ollama runs an official Deep Agent that calls the stock desk’s evidence tools. Offline mode uses the same graph with direct retrieval. The **Workflow trace** records executed nodes, tool calls and source checks. [Graph](lynch_graph.py) · [Agent](lynch_deep_agent.py) · [Evidence](desk_evidence.py)
 
-Standard question and answer headers bind automatically in any column order. For unfamiliar headers, select **Local Ollama**, enter the model name and upload the workbook. The model labels each column as question, answer or metadata from headers and a bounded sample. The importer binds roles to physical columns, validates the pair with JSON Schema and checks it against registered headers and unambiguous question-shaped samples. If only one candidate response column varies, the importer can also check whether each sampled question retrieves its own answer before constraining the binding. Expand **Import mapping** to inspect bindings and skipped sheets. [Column binding](workbook_schema.py) · [Interface audit (Chinese)](docs/interface-audit.md)
+Standard question and answer headers bind automatically in any column order. For unfamiliar headers, select **Deep Agent · Local Ollama**, enter the model name and upload the workbook. The model labels each column as question, answer or metadata from headers and a bounded sample. The importer binds roles to physical columns, validates the pair with JSON Schema and checks it against registered headers and unambiguous question-shaped samples. If only one candidate response column varies, the importer can also check whether each sampled question retrieves its own answer before constraining the binding. Expand **Import mapping** to inspect bindings and skipped sheets. [Column binding](workbook_schema.py) · [Interface audit (Chinese)](docs/interface-audit.md)
 
 To analyze other tickers, upload one UTF-8 CSV using **Load CSV**. Include every company you want to compare, with one observation date and source for all rows. Uploading replaces the active snapshot. Use USD for price and revenue per share, and decimals for returns and margins. A value of `0.14` represents 14%.
 
@@ -103,6 +107,27 @@ The publication check requires the subject and topic of an attributed claim to h
 
 ## Evaluation and development
 
+Run the registered panel against the 6,052-row workbook from the repository directory. Prepare the retrieval models once, then run the offline and local-model checks. Start Ollama and install `qwen2.5:0.5b` before the last command.
+
+```bash
+python workbook_semantic.py --prepare
+python graph_eval.py "Peter Lynch Data (1).xlsx" --details
+python graph_eval.py "Peter Lynch Data (1).xlsx" --model qwen2.5:0.5b --details
+```
+
+The six paraphrases use the same questions and expected physical rows as the previous release. Each pass requires the full workbook answer and its row citation. The evaluator also records the target's rank, whether it was the only source, which model tools ran, and whether the desk recovered from a failed selection. [Evaluation code](graph_eval.py)
+
+| With the updated workbook | Offline | Each of 3 independent Qwen runs |
+| --- | ---: | ---: |
+| Risk Management paraphrases, full answer and correct citation | 6/6 | 6/6 |
+| Unsupported requests correctly declined | 4/4 | 4/4 |
+| Original desk panel | 18/18 | 18/18 |
+| Stock and reading examples with the workbook loaded | 11/11 | 11/11 |
+
+For all six paraphrases, the expected Risk Management row (257, 415, 618, 790, 892, 1000) ranked first and appeared as the only citation. The previous release retrieved none of the six target rows in its first eight candidates. All three model runs completed both evidence tools on all 39 questions with zero service failures. Each run used extractive fallback for `duplicate_question`, `profitability`. Qwen sometimes returned ordinary text to a native tool request. In that case the same local model generated a JSON-schema function call for Deep Agents to dispatch. The report records both protocols. These results cover a fixed English development panel. [Per-run evidence and source fingerprints](graph_validation.json)
+
+### Earlier evaluations
+
 Each pair below used one question, one retrieved packet and the same proposed sentence IDs for both arms. A pass required the registered fact or definition with its matching source citation.
 
 | Evaluation | Direct rendering | With harness | Release outcome |
@@ -114,9 +139,9 @@ The local-model check showed equal factual coverage in both arms on eight Englis
 
 To test the contribution of the course workbook, run `python workbook_eval.py "Peter Lynch Data (1).xlsx"` from the repository root. Add `--model qwen2.5:0.5b` with a running Ollama server to use local generation, or `--details` for each answer and citation. The 18 questions cover workbook wording, manually rephrased prompts, portfolio facts and requests with insufficient evidence. Each question is asked twice with the same stock selection, first using the bundled materials and then with the workbook loaded. [Workbook evaluation](workbook_eval.py)
 
-On the revised 6,052-row workbook, three fresh Qwen2.5 0.5B runs each scored **7/18 without the workbook and 18/18 with it**. Each also passed the eight note and portfolio checks and the custom-header fixture. [Versioned model trial results](interface_validation.json)
+In the previous release, on the 6,052-row workbook, three fresh Qwen2.5 0.5B runs each scored **7/18 without the workbook and 18/18 with it**. Each also passed the eight note and portfolio checks and the custom-header fixture. [Versioned model trial results](interface_validation.json)
 
-We separately asked the offline desk all 750 newly added Risk Management questions using their original wording. **749/750** returned the full course answer with the expected worksheet row. One question also appears on Strategy Development with a differently worded answer. The desk declined to choose between the two. All **6 newly rephrased questions were declined**. All **4 unsupported controls** produced the expected abstentions. The fixed 18-question score measures a narrower set of prompts. [Workbook revision tests](workbook_revision_validation.json)
+In that release we separately asked the offline desk all 750 newly added Risk Management questions using their original wording. **749/750** returned the full course answer with the expected worksheet row. One question also appears on Strategy Development with a differently worded answer. The desk declined to choose between the two. All **6 newly rephrased questions were declined**. All **4 unsupported controls** produced the expected abstentions. The fixed 18-question score measures a narrower set of prompts. [Workbook revision tests](workbook_revision_validation.json)
 
 The earlier question-key release scored **7/18** without the workbook and **15/18** with it in three independent model runs. With the workbook, the desk passed 7/8 verbatim questions, 1/3 rephrasings, 2/2 portfolio controls and 5/5 scope checks. It abstained on one duplicated question with differently worded answers and two unrecognized rephrasings. All three runs completed without service failures or extractive fallback. These figures describe the fixed development panel. [Trial results and source fingerprints](workbook_validation.json)
 

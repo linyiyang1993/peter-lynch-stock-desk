@@ -7,6 +7,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 
 from assistant_engine import LynchAssistant
+from workbook_index import WorkbookCandidate
 
 
 def make_workbook(rows):
@@ -20,6 +21,11 @@ def make_workbook(rows):
     book.save(stream)
     book.close()
     return stream.getvalue()
+
+
+def unsupported_proposal(model, question, retrieve, *, trace):
+    assert retrieve() is None
+    return {"sentences": [1]}
 
 
 class WorkbookChatTests(unittest.TestCase):
@@ -37,17 +43,16 @@ class WorkbookChatTests(unittest.TestCase):
         self.assertIn("Biography", reply["sources"][0]["source"])
         self.assertEqual(reply["trace"]["workbook_sha256"], sha256(raw).hexdigest())
 
-    def test_ambiguous_answer_stops_before_generation(self):
+    def test_ambiguous_answer_cannot_be_released(self):
         raw = make_workbook([[self.question, self.answer, "Personal Life"],
                              [self.question, "The course lists January 18, 1944.", "Personal Life"]])
-        with patch("assistant_engine.local_generation") as generator:
+        with patch("assistant_engine.run_deep_agent", side_effect=unsupported_proposal):
             reply = LynchAssistant(workbook=BytesIO(raw)).ask(self.question, model="example")
         self.assertEqual(reply["mode"], "abstained")
-        generator.assert_not_called()
 
     def test_model_failure_keeps_whole_workbook_answer_and_citation(self):
         raw = make_workbook([[self.question, self.answer, "Personal Life"]])
-        with patch("assistant_engine.local_generation", side_effect=OSError("offline")):
+        with patch("assistant_engine.run_deep_agent", side_effect=OSError("offline")):
             reply = LynchAssistant(workbook=raw).ask(self.question, model="example")
         self.assertEqual(reply["mode"], "extractive-fallback")
         self.assertIn(self.answer + " [W1-R2]", reply["text"])
@@ -103,6 +108,38 @@ class WorkbookEvidenceBoundaryTests(unittest.TestCase):
 
     def assert_abstention(self, reply):
         self.assertEqual(reply["mode"], "abstained", reply["text"])
+
+    def test_topic_supported_by_a_note_outweighs_a_different_workbook_topic(self):
+        form = "How does Peter Lynch assess {}?"
+        bot = self.make_bot((form.format("cash reserves"), "Extra reserves can provide time to recover."))
+        row = bot.workbook.catalog["W1-R2"]
+        # A reranker rates the similar question form and identical speaker highly.
+        proposal = WorkbookCandidate(row, .91, .3, .3, .3, .3, False, .93, 6.5, 5.1, .3)
+        with patch.object(bot.workbook, "search", return_value=(proposal,)):
+            reply = bot.ask(form.format("cyclicals"))
+        self.assertEqual([source["id"] for source in reply["sources"]], ["K15"])
+        self.assertIn("cyclical recovery", reply["text"])
+        self.assertEqual(reply["trace"]["workbook_candidates"][0]["id"], row.id)
+        self.assertIn("source_selection", reply["trace"])
+
+    def test_fully_supported_workbook_row_keeps_its_own_citation(self):
+        bot = self.make_bot(("How does Peter Lynch assess cyclicals?",
+                             "The exercise compares the inventory cycle with successive sales reports."))
+        reply = bot.ask("How does Peter Lynch assess cyclicals?")
+        self.assert_workbook_answer(reply, {"W1-R2"}, "inventory cycle")
+
+    def test_general_definition_survives_conflicts_between_specific_examples(self):
+        for left, right in [("of 0.5", "of 3"), ("at Cedar", "at Maple")]:
+            with self.subTest(left=left, right=right):
+                form = "What does the quick ratio {} imply for the example?"
+                bot = self.make_bot((form.format(left), "It has $5 available."),
+                                    (form.format(right), "It has $30 available."))
+                proposals = tuple(WorkbookCandidate(row, .92, .3, .3, .3, .3, False, .9, 4.0, 4.0, .3)
+                                  for row in bot.workbook.catalog.values())
+                with patch.object(bot.workbook, "search", return_value=proposals):
+                    reply = bot.ask("What is a quick ratio?")
+                self.assertEqual(reply["trace"]["workbook_match"], "ambiguous")
+                self.assertEqual([source["id"] for source in reply["sources"]], ["K09"])
 
     def test_birth_paraphrase_uses_correct_slot_with_neighboring_rows(self):
         bot = self.make_bot(
@@ -210,13 +247,12 @@ class WorkbookEvidenceBoundaryTests(unittest.TestCase):
         )
         bot = self.make_bot(*[(q, "The worksheet reported $87.00.") for q in questions])
         stocks = {"AAPL": {"Price": "$45.00", "As of": "2024-12-31", "Source": "Class snapshot"}}
-        with patch("assistant_engine.local_generation") as generator:
+        with patch("assistant_engine.run_deep_agent", side_effect=unsupported_proposal):
             for question in questions:
                 with self.subTest(question=question):
                     reply = bot.ask(question, stocks, ("AAPL",), model="test-model")
                     self.assert_abstention(reply)
                     self.assertEqual(reply["sources"], [])
-            generator.assert_not_called()
         snapshot = bot.ask("What is AAPL's current price in the snapshot?", stocks, ("AAPL",))
         self.assertEqual([source["id"] for source in snapshot["sources"]], ["S-AAPL"])
         self.assertIn("$45.00", snapshot["text"])

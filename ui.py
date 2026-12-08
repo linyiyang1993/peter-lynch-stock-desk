@@ -219,7 +219,7 @@ def answer_html(question, response):
     return (f'<article class="ll-answer"><h3>{html(question)}</h3><p>{html(response["text"])}</p>'
             f'<p class="ll-sub">Answer mode · {html(response["mode"])}</p>'
             f'<details><summary>Evidence ({len(references)})</summary><ol>{"".join(references)}</ol></details>'
-            f'<details><summary>Harness trace</summary><pre>{trace}</pre></details></article>')
+            f'<details><summary>Workflow trace</summary><pre>{trace}</pre></details></article>')
 
 
 def parse_symbols(tags):
@@ -289,7 +289,7 @@ class Dashboard:
         self._show_workbook_source()
         self.question = w.Textarea(placeholder="Ask a course question or ask about a selected stock.",
                                    rows=2, layout=w.Layout(width="100%"))
-        self.backend = w.Dropdown(description="Answer mode", options=[("Offline evidence", "offline"), ("Local Ollama", "ollama")],
+        self.backend = w.Dropdown(description="Answer mode", options=[("Offline evidence", "offline"), ("Deep Agent · Local Ollama", "ollama")],
                                   layout=w.Layout(width="250px"))
         self.model = w.Text(description="Model", placeholder="Installed Ollama model", layout=w.Layout(width="270px"))
         self.model.layout.display = "none"

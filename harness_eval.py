@@ -70,18 +70,15 @@ def _evaluate_case(assistant, rows, case):
     proposed = json.loads(case.candidate_json)
     observed = []
 
-    def fixed_provider(path, payload):
-        if path == "/api/show":
-            return {"model_info": {"family": "paired-fixture"}}
-        if path == "/api/chat":
-            return {"message": {"content": case.candidate_json}}
-        raise AssertionError(f"Unexpected provider path: {path}")
+    def fixed_proposal(model, question, retrieve, *, trace):
+        retrieve()
+        return json.loads(case.candidate_json)
 
     def capture(packet, actual_plan):
         observed.append((packet, actual_plan))
 
-    # Replace only transport; production retrieval, release decision and rendering execute.
-    with patch("assistant_engine._local_request", side_effect=fixed_provider):
+    # Inject the same proposal while the production graph retrieves and checks the evidence.
+    with patch("assistant_engine.run_deep_agent", side_effect=fixed_proposal):
         released = assistant.ask(case.question, rows, model="paired-fixture", observer=capture)
     if len(observed) != 1 or observed[0][1] != proposed:
         raise RuntimeError(f"The registered proposal was not captured exactly once for {case.name}.")

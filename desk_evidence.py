@@ -1,10 +1,8 @@
-"""Single publication gate for portfolio-scoped, citation-bound answers."""
+"""Portfolio, reading and workbook evidence used by the stock desk tools."""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import asdict, dataclass
 from hashlib import sha256
-from http.client import HTTPException
 import json
 import re
 from typing import NamedTuple
@@ -268,7 +266,7 @@ class EvidencePacket:
 
     @classmethod
     def from_records(cls, records, required_ids=()):
-        """Freeze approved records into one-based model choices and answer obligations."""
+        """Number each passage and record the facts required for an answer."""
         docs = tuple(row if isinstance(row, Evidence) else Evidence.from_record(row) for row in records)
         ids = {doc.id for doc in docs}
         requested = set(required_ids)
@@ -291,8 +289,8 @@ class EvidencePacket:
         return cls(docs, tuple(pieces), tuple(required))
 
 
-class AnswerHarness:
-    """Validate tool proposals against the selected snapshot, then authorize publication."""
+class DeskSources:
+    """Look up records within the selected snapshot and the two local text corpora."""
 
     def __init__(self, index, workbook=None):
         self.index = index
@@ -415,97 +413,74 @@ class AnswerHarness:
                 return False
         return True
 
-    @staticmethod
-    def validate_plan(packet, plan):
-        if not isinstance(plan, dict) or set(plan) != {"sentences"}:
-            raise ValueError("The plan must contain only a sentences array")
-        chosen = plan["sentences"]
-        if not isinstance(chosen, list) or not chosen:
-            raise ValueError("Empty or malformed sentence plan")
-        if any(type(i) is not int or not 1 <= i <= len(packet.pieces) for i in chosen):
-            raise ValueError("Unknown or noninteger sentence ID")
-        if len(set(chosen)) != len(chosen):
-            raise ValueError("The plan repeats a sentence ID")
-        if not set(packet.required_positions) <= set(chosen):
-            raise ValueError("The plan omits a required stock fact or concept opening")
-        return tuple(chosen)
 
-    def publish(self, packet, plan, mode, trace):
-        selected = self.validate_plan(packet, plan)
-        pieces = [packet.pieces[i - 1] for i in selected]
-        cited = {piece.source_id for piece in pieces}
-        trace["published_positions"] = list(selected)
-        trace["published_source_ids"] = list(dict.fromkeys(piece.source_id for piece in pieces))
-        return {"mode": mode, "text": "\n\n".join(f"{piece.text} [{piece.source_id}]" for piece in pieces),
-                "sources": [asdict(doc) for doc in packet.records if doc.id in cited], "trace": trace}
-
-    def answer(self, question, stock_evidence, universe, model, propose, observer=None):
-        # Snapshot the user's selection before any retriever, observer or model call.
+    def intake(self, question, stock_evidence, universe):
+        # Capture the portfolio used for this question.
         rows = {str(k).upper(): dict(v) for k, v in (stock_evidence or {}).items()}
         known = set(rows) | set(COMPANIES) | {str(s).upper() for s in universe}
         question = question.strip()
-        q = normal(question)
         symbols, unknown = symbols_in(question, known)
-        live_market = requests_live_market_data(q, [*symbols, *unknown])
         evidence_hash = sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         trace = {"retriever": "Notes BM25 + word and character TF-IDF", "corpus_sha256": self.index.digest,
                  "portfolio_evidence_sha256": evidence_hash, "snapshot_sha256": evidence_hash,
-                 "tickers": symbols, "selected_count": len(rows), "retrieved_ids": [], "model": model}
+                 "tickers": symbols, "selected_count": len(rows), "retrieved_ids": []}
 
-        def abstain(message):
-            trace.update(decision="abstained", reason=message)
-            return {"mode": "abstained", "text": message, "sources": [], "trace": trace}
+        return dict(question=question, rows=rows, symbols=symbols, unknown=unknown, trace=trace)
 
-        def release(documents, workbook_fallback=None):
-            try:
-                packet = EvidencePacket.from_records(documents)
-            except (TypeError, ValueError) as exc:
-                return abstain(f"Could not bind an evidence packet. {exc}")
-            trace["retrieved_ids"] = [doc.id for doc in packet.records]
-            trace["required_positions"] = list(packet.required_positions)
-            trace["packet_sha256"] = sha256(json.dumps([asdict(doc) for doc in packet.records],
-                                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            offline = {"sentences": list(range(1, len(packet.pieces) + 1))}
-            if workbook_fallback is not None:
-                allowed = {row.id for row in workbook_fallback}
-                offline["sentences"] = [i for i, piece in enumerate(packet.pieces, 1) if piece.source_id in allowed]
-            if model:
-                try:
-                    candidate = propose(model, question, packet)
-                    if observer is not None:
-                        observer(packet, deepcopy(candidate))
-                    if workbook_fallback is not None and candidate == {"sentences": []}:
-                        return abstain("The local model found no course row that answered this question.")
-                    trace.update(decision="accepted", reason="Model plan covers the required evidence.")
-                    return self.publish(packet, candidate, "ollama", trace)
-                except (ValueError, KeyError, TypeError, OSError, HTTPException) as exc:
-                    message = f"{type(exc).__name__}: {str(exc) or 'local generation unavailable'}"
-                    trace.update(decision="fallback", reason=message, fallback_reason=message)
-                    return self.publish(packet, offline, "extractive-fallback", trace)
-            trace.update(decision="accepted", reason="Published eligible source evidence.")
-            return self.publish(packet, offline, "extractive", trace)
-
+    def retrieve(self, request):
+        question, rows = request["question"], request["rows"]
+        symbols, unknown, trace = request["symbols"], request["unknown"], request["trace"]
+        q = normal(question)
+        live_market = requests_live_market_data(q, [*symbols, *unknown])
         if not question:
-            return abstain("Enter a question about a selected company or a financial concept.")
+            return Lookup.insufficient("Enter a question about a selected company or a financial concept.")
+        competing_notes = None
         if self.workbook is not None:
             trace.update(workbook_sha256=self.workbook.digest, workbook_rows=[], workbook_match="desk_scope")
             if not live_market and not workbook_is_desk_question(q, [*symbols, *unknown], rows):
-                from workbook_evidence import assess
+                from workbook_evidence import assess, digits
                 candidates = self.workbook.search(question)
                 decision = assess(question, candidates, self.workbook.catalog)
-                trace["workbook_candidates"] = [{"id": c.evidence.id, "score": round(c.score, 4)}
-                                                for c in candidates]
+                trace["workbook_retriever"] = self.workbook.retrieval_backend
+                trace["workbook_candidates"] = [
+                    {"id": c.evidence.id, "score": round(c.score, 4), "exact": c.exact,
+                     "dense": c.dense_score, "passage_logit": c.passage_logit,
+                     "question_logit": c.question_logit} for c in candidates]
                 trace.update(workbook_match=decision.status, workbook_reason=decision.reason)
-                if decision.status in {"invalid", "ambiguous"}:
-                    return abstain(decision.reason)
-                if decision.rows:
-                    trace["retriever"] = "Workbook BM25 + TF-IDF + corpus LSA"
-                    trace["workbook_rows"] = [row.id for row in decision.rows]
-                    return release(decision.rows, workbook_fallback=decision.fallback_rows)
+                if decision.status == "invalid":
+                    return Lookup.insufficient(decision.reason)
+                witnesses = decision.conflicting_rows or decision.fallback_rows
+                if witnesses:
+                    # A similar FAQ may match the speaker but omit the subject, or
+                    # may assume a number the user never supplied. Compare such rows
+                    # with a note that independently covers the whole question.
+                    requested = subject_terms(self.resolved_names(question))
+                    values = set(digits(question))
+                    explicit = any(
+                        set(digits(row.title)) <= values
+                        and self.supports_terms(requested, subject_terms(self.resolved_names(row.title + " " + row.text)))
+                        # Conflicting answers to narrower questions (for instance,
+                        # applications of a ratio) need not conflict on its definition.
+                        and (not decision.conflicting_rows or
+                             self.supports_terms(subject_terms(self.resolved_names(row.title)), requested))
+                        for row in witnesses
+                    )
+                    if not explicit and not symbols and not unknown:
+                        try:
+                            competing_notes = self.eligible_notes(question)
+                        except (KeyError, TypeError, ValueError) as exc:
+                            return Lookup.insufficient(f"Retrieved evidence failed its source check. {exc}")
+                    if not competing_notes:
+                        if decision.status == "ambiguous":
+                            return Lookup.insufficient(decision.reason)
+                        trace["retriever"] = self.workbook.retrieval_backend
+                        trace["workbook_rows"] = [row.id for row in decision.rows]
+                        return Lookup.from_records(decision.rows, workbook_fallback=decision.fallback_rows)
+                    trace["source_selection"] = "A reading note covers the full topic and attribution."
 
         missing = [s for s in symbols if s not in rows] + unknown
         if missing:
-            return abstain("The selected portfolio does not include " + ", ".join(missing) + ". Add the ticker and its snapshot to ask about its fundamentals.")
+            return Lookup.insufficient("The selected portfolio does not include " + ", ".join(missing) + ". Add the ticker and its snapshot to ask about its fundamentals.")
         # An observation date can establish an exact snapshot query. A fiscal
         # reporting period or a year-only request needs different evidence.
         dates = re.findall(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b", question)
@@ -513,26 +488,26 @@ class AnswerHarness:
         if dates:
             scope = [rows[s] for s in symbols] if symbols else list(rows.values())
             if not scope or len(set(dates)) != 1 or any(observation_date(r) != dates[0] for r in scope):
-                return abstain("The requested observation date does not match the selected snapshot.")
+                return Lookup.insufficient("The requested observation date does not match the selected snapshot.")
             remaining_time = remaining_time.replace(dates[0], "")
         if live_market or re.search(r"\b(today|latest|right now|tomorrow|yesterday|next (?:year|quarter|month|week)|forecast|will|predict|backtest|historical returns?|fiscal|quarter|20\d{2}|19\d{2})\b", normal(remaining_time)):
-            return abstain("This screen contains one fundamentals snapshot. It cannot establish the requested date, forecast or historical return.")
+            return Lookup.insufficient("This screen contains one fundamentals snapshot. It cannot establish the requested date, forecast or historical return.")
         facts = []
         if symbols and len({observation_date(rows[s]) for s in symbols}) > 1:
-            return abstain("The companies have different snapshot observation dates.")
+            return Lookup.insufficient("The companies have different snapshot observation dates.")
         if symbols:
             for symbol in symbols:
                 try:
                     fact = stock_facts(symbol, rows[symbol], q)
                 except ValueError as exc:
                     status = rows[symbol].get("Reason", "")
-                    return abstain(f"{exc} Snapshot status: {status}." if status else str(exc))
+                    return Lookup.insufficient(f"{exc} Snapshot status: {status}." if status else str(exc))
                 if not fact:
-                    return abstain(f"The selected snapshot has no matching field for this question about {symbol}. Ask for a displayed ratio or its screen label.")
+                    return Lookup.insufficient(f"The selected snapshot has no matching field for this question about {symbol}. Ask for a displayed ratio or its screen label.")
                 facts.append(fact)
         elif group_request(q):
             if not rows:
-                return abstain("Select stocks to see the current candidate lists.")
+                return Lookup.insufficient("Select stocks to see the current candidate lists.")
             for label in ("long", "short", "neutral", "unrated"):
                 if contains(label, q):
                     members = [s for s, row in rows.items() if any(canonical(k) == "screen" and contains(label, normal(v)) for k, v in row.items())]
@@ -540,15 +515,61 @@ class AnswerHarness:
                                         f"{label.title()} in this selection: " + (", ".join(sorted(members)) or "none") + ".",
                                         "Current selection · market.screen output"))
         elif re.search(r"\b(highest|lowest|largest|smallest|best|worst|which company|which stock)\b", q):
-            return abstain("Use the portfolio table to compare this metric, or name the tickers to see their reported values.")
+            return Lookup.insufficient("Use the portfolio table to compare this metric, or name the tickers to see their reported values.")
         try:
-            notes = self.eligible_notes(remaining_time, symbols, facts)
+            notes = competing_notes if competing_notes is not None else self.eligible_notes(remaining_time, symbols, facts)
         except (KeyError, TypeError, ValueError) as exc:
-            return abstain(f"Retrieved evidence failed its source check. {exc}")
+            return Lookup.insufficient(f"Retrieved evidence failed its source check. {exc}")
         if not facts and not notes:
-            return abstain("I found no supporting passage. Ask about a displayed ratio, a selected ticker or Peter Lynch's approach.")
+            return Lookup.insufficient("I found no supporting passage. Ask about a displayed ratio, a selected ticker or Peter Lynch's approach.")
         if not self.covers_question(remaining_time, notes, facts, symbols):
             trace["scope_gap"] = "unsupported_subject_or_attribution"
-            return abstain("The available passages and snapshot do not document that specific claim. "
+            return Lookup.insufficient("The available passages and snapshot do not document that specific claim. "
                            "I need a source that covers the requested subject and attribution.")
-        return release([*facts, *notes])
+        return Lookup.from_records([*facts, *notes])
+
+
+
+@dataclass(frozen=True)
+class Lookup:
+    packet: EvidencePacket | None
+    offline_positions: tuple = ()
+    reason: str = ""
+
+    @classmethod
+    def insufficient(cls, reason):
+        return cls(None, reason=reason)
+
+    @classmethod
+    def from_records(cls, documents, workbook_fallback=None):
+        try:
+            packet = EvidencePacket.from_records(documents)
+        except (TypeError, ValueError) as exc:
+            return cls.insufficient(f"Could not bind an evidence packet. {exc}")
+        allowed = None if workbook_fallback is None else {row.id for row in workbook_fallback}
+        positions = tuple(i for i, piece in enumerate(packet.pieces, 1)
+                          if allowed is None or piece.source_id in allowed)
+        return cls(packet, positions)
+
+
+def render_answer(packet, selected, trace):
+    """Publish only selected excerpts that can be located in the retrieved records."""
+    if (not selected or len(set(selected)) != len(selected)
+            or any(type(i) is not int or not 1 <= i <= len(packet.pieces) for i in selected)
+            or not set(packet.required_positions).issubset(selected)):
+        raise ValueError("The selected passages do not cover the required evidence.")
+    docs = {doc.id: doc for doc in packet.records}
+    if len(docs) != len(packet.records):
+        raise ValueError("Retrieved source identifiers must be unique.")
+    pieces = [packet.pieces[i - 1] for i in selected]
+    for fragment in pieces:
+        doc = docs.get(fragment.source_id)
+        if doc is None or not fragment.text or fragment.text not in doc.text:
+            raise ValueError(f"Selected passage cannot be located in source {fragment.source_id}.")
+    selected_ids = list(dict.fromkeys(piece.source_id for piece in pieces))
+    cards = [asdict(docs[identifier]) for identifier in selected_ids]
+    trace.update(decision="accepted", reason="Selected passages verified against the retrieved sources.",
+                 citation_checks=selected_ids, published_positions=list(selected),
+                 published_source_ids=selected_ids)
+    return {"mode": "extractive", "text": "\n\n".join(f"{piece.text} [{piece.source_id}]" for piece in pieces),
+            "sources": cards, "trace": trace}

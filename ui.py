@@ -7,13 +7,13 @@ import math
 import re
 from getpass import getuser
 from html import escape
-from http.client import HTTPException
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlparse
 
 from market import DEFAULT_SYMBOLS, SYMBOL, csv_template, load_snapshot, read_snapshot_csv, screen
 
 COURSE_WORKBOOK = Path("/scratch") / getuser() / "projects" / "lynch_lab" / "data" / "Peter Lynch Data.xlsx"
+PACKAGE_DATA = Path(__file__).resolve().parent / "data"
 
 STYLE = """
 <style>
@@ -217,9 +217,9 @@ def answer_html(question, response):
                           f'<div class="ll-quote">{html(source["text"])}</div><div class="ll-source">{link}</div></li>')
     trace = html(json.dumps(response["trace"], ensure_ascii=False, indent=2, default=str))
     return (f'<article class="ll-answer"><h3>{html(question)}</h3><p>{html(response["text"])}</p>'
-            f'<p class="ll-sub">Answer mode · {html(response["mode"])}</p>'
+            f'<p class="ll-sub">Offline RAG · {html(response["mode"])}</p>'
             f'<details><summary>Evidence ({len(references)})</summary><ol>{"".join(references)}</ol></details>'
-            f'<details><summary>Harness trace</summary><pre>{trace}</pre></details></article>')
+            f'<details><summary>Retrieval details</summary><pre>{trace}</pre></details></article>')
 
 
 def parse_symbols(tags):
@@ -234,7 +234,9 @@ def parse_symbols(tags):
 
 def _default_workbook():
     local = Path.cwd()
-    candidates = (COURSE_WORKBOOK, local / "Peter Lynch Data (1).xlsx", local / COURSE_WORKBOOK.name)
+    names = ("Peter Lynch Data (1).xlsx", "Peter Lynch Data.xlsx")
+    candidates = [folder / name for folder in (local, local / "data", PACKAGE_DATA) for name in names]
+    candidates.append(COURSE_WORKBOOK)
     return next((path for path in candidates if path.is_file()), None)
 
 
@@ -279,6 +281,7 @@ class Dashboard:
                                             layout=w.Layout(width="auto"))
         self.workbook_status = w.HTML()
         self.workbook_error = w.HTML()
+        self.materials = w.HTML()
         if assistant is None:
             workbook = _default_workbook()
             if workbook is not None:
@@ -289,22 +292,17 @@ class Dashboard:
         self._show_workbook_source()
         self.question = w.Textarea(placeholder="Ask a course question or ask about a selected stock.",
                                    rows=2, layout=w.Layout(width="100%"))
-        self.backend = w.Dropdown(description="Answer mode", options=[("Offline evidence", "offline"), ("Local Ollama", "ollama")],
-                                  layout=w.Layout(width="250px"))
-        self.model = w.Text(description="Model", placeholder="Installed Ollama model", layout=w.Layout(width="270px"))
-        self.model.layout.display = "none"
         self.ask = w.Button(description="Ask", icon="comment")
         self.ask.add_class("ll-primary")
         self.chat_notice = w.HTML()
         self.chat_view = w.HTML()
         self.samples = w.Dropdown(description="Try a question", layout=w.Layout(width="min(540px, 100%)"),
                                   style={"description_width": "initial"})
-        chat = w.VBox([w.HTML('<h2>Ask the analyst</h2><p class="ll-sub">Ask about the Lynch reading notes, '
-                              'your course workbook or the active stock selection. Open Evidence under an answer '
-                              'to check its source.</p>'),
+        chat = w.VBox([w.HTML('<h2>Offline RAG analyst</h2><p class="ll-sub">Choose a sample or ask in English. '
+                              'Open Evidence under the answer to read its sources.</p>'), self.materials,
                        w.HBox((self.workbook_upload, self.workbook_status)).add_class("ll-actions"),
                        self.workbook_error, self.samples, self.question,
-                       w.HBox((self.backend, self.model, self.ask)).add_class("ll-actions"),
+                       self.ask,
                        self.chat_notice, self.chat_view])
         tabs = w.Tab(children=[screen_view, chat])
         tabs.set_title(0, "Stock screen")
@@ -319,7 +317,6 @@ class Dashboard:
         self.workbook_upload.observe(self._load_workbook, names="value")
         self.ask.on_click(self._ask)
         self.samples.observe(self._example, names="value")
-        self.backend.observe(self._backend_changed, names="value")
         self.details.observe(self._detail_changed, names="value")
         self._set_selection(self.frame, self.selected)
 
@@ -331,6 +328,9 @@ class Dashboard:
         overview = overview_html(frame, result)
         evidence = stock_evidence(frame, result)
         self.frame, self.selected, self.result, self.evidence = frame, symbols, result, evidence
+        self.materials.value = self._status(
+            f"Stock snapshot loaded · {len(frame):,} company rows · {len(symbols):,} selected "
+            f"| Reading notes loaded · {len(self.bot.index.notes):,} passages")
         self.known.update(frame.index)
         self.known.update(symbols)
         self.tags.value = list(symbols)
@@ -345,10 +345,13 @@ class Dashboard:
         self.question.value = ""
         self.chat_notice.value = self._status(f"Active selection: {len(symbols)} stocks · {frame.attrs['as_of']}")
         first = next((s for s in symbols if "Operating margin" in evidence[s]), None)
-        examples = ["What is PEG?", "How are the long and short lists chosen?"]
+        examples = [("Reading · What is PEG?", "What is PEG?"),
+                    ("Reading · How does Lynch assess market saturation?",
+                     "What does Peter Lynch say about market saturation?")]
         if first:
-            examples.insert(0, f"What is {first}'s operating margin?")
-        self.samples.options = [("Choose a question…", "")] + [(s, s) for s in examples]
+            sample = f"What is {first}'s operating margin?"
+            examples.insert(0, (f"Stock · {sample}", sample))
+        self.samples.options = [("Choose a built-in example…", ""), *examples]
         self.samples.value = ""
         self.notice.value = self._status(f"Applied {len(symbols)} stocks.")
 
@@ -385,7 +388,7 @@ class Dashboard:
     def _show_workbook_source(self):
         workbook = getattr(self.bot, "workbook", None)
         if workbook is None:
-            self.workbook_status.value = self._status("Course Q&A · Choose an .xlsx workbook to add course questions.")
+            self.workbook_status.value = self._status("Course Q&A workbook not loaded. Upload an .xlsx to add its questions.")
         else:
             name = PureWindowsPath(workbook.name).name
             self.workbook_status.value = self._status(f"Course Q&A · {name} · {workbook.count:,} indexed row{'s' if workbook.count != 1 else ''}")
@@ -406,9 +409,8 @@ class Dashboard:
         stream = io.BytesIO(file["content"])
         stream.name = PureWindowsPath(file["name"]).name
         try:
-            mapping_model = self.model.value.strip() if self.backend.value == "ollama" else None
-            replacement = self.bot.with_workbook(stream, mapping_model=mapping_model)
-        except (ValueError, OSError, ImportError, KeyError, TypeError, HTTPException) as error:
+            replacement = self.bot.with_workbook(stream)
+        except (ValueError, OSError, ImportError, KeyError, TypeError) as error:
             self.workbook_error.value = self._status(f"Could not load {stream.name}. {error}", True)
         else:
             self.bot = replacement
@@ -437,20 +439,15 @@ class Dashboard:
             self.question.value = change["new"]
             self.samples.value = ""
 
-    def _backend_changed(self, change):
-        self.model.layout.display = "" if change["new"] == "ollama" else "none"
-
     def _ask(self, _):
         question = self.question.value.strip()
-        model = self.model.value.strip() if self.backend.value == "ollama" else None
-        if not question or model == "":
-            message = "Enter a question." if not question else "Enter the name of an installed Ollama model."
-            self.chat_notice.value = self._status(message, True)
+        if not question:
+            self.chat_notice.value = self._status("Enter a question.", True)
             return
         self.ask.disabled = True
         self.chat_notice.value = self._status("Retrieving evidence…")
         try:
-            reply = self.bot.ask(question, stock_evidence=self.evidence, universe=self.known, model=model)
+            reply = self.bot.ask(question, stock_evidence=self.evidence, universe=self.known)
             self.history.insert(0, answer_html(question, reply))
             self.chat_view.value = "".join(self.history[:10])
             del self.history[10:]

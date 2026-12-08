@@ -15,7 +15,7 @@ class DashboardTests(unittest.TestCase):
     def setUp(self):
         self.desk = Dashboard(assistant=LynchAssistant())
 
-    def test_default_workbook_prefers_managed_then_updated_then_legacy_copy(self):
+    def test_default_workbook_prefers_local_and_package_files_to_managed_copy(self):
         from hashlib import sha256
         from test_workbook import make_workbook
 
@@ -25,10 +25,16 @@ class DashboardTests(unittest.TestCase):
             managed.parent.mkdir()
             updated = folder / "Peter Lynch Data (1).xlsx"
             legacy = folder / "Peter Lynch Data.xlsx"
-            for path, answer in ((managed, "Managed edition."), (updated, "Updated edition."), (legacy, "Earlier edition.")):
+            package = folder / "package" / "Peter Lynch Data (1).xlsx"
+            data = folder / "data" / legacy.name
+            package.parent.mkdir()
+            data.parent.mkdir()
+            for path, answer in ((managed, "Managed edition."), (updated, "Updated edition."), (legacy, "Earlier edition."),
+                                 (package, "Packaged edition."), (data, "Repository edition.")):
                 path.write_bytes(make_workbook([["Which edition is this?", answer, "Course"]]))
-            with patch("ui.COURSE_WORKBOOK", managed), patch("ui.Path.cwd", return_value=folder):
-                for path in (managed, updated, legacy):
+            with (patch("ui.COURSE_WORKBOOK", managed), patch("ui.PACKAGE_DATA", package.parent),
+                  patch("ui.Path.cwd", return_value=folder)):
+                for path in (updated, legacy, data, package, managed):
                     with self.subTest(source=path):
                         desk = Dashboard()
                         self.assertEqual(desk.bot.workbook.digest, sha256(path.read_bytes()).hexdigest())
@@ -45,8 +51,8 @@ class DashboardTests(unittest.TestCase):
             managed.parent.mkdir()
             managed.write_bytes(b"Damaged managed file")
             raw = make_workbook([["Which edition is this?", "Manually chosen edition.", "Course"]])
-            (folder / "Peter Lynch Data.xlsx").write_bytes(raw)
-            with patch("ui.COURSE_WORKBOOK", managed), patch("ui.Path.cwd", return_value=folder):
+            with (patch("ui.COURSE_WORKBOOK", managed), patch("ui.PACKAGE_DATA", folder),
+                  patch("ui.Path.cwd", return_value=folder)):
                 desk = Dashboard()
                 self.assertIsNone(desk.bot.workbook)
                 self.assertIn("Could not load Peter Lynch Data.xlsx", desk.workbook_error.value)
@@ -96,6 +102,19 @@ class DashboardTests(unittest.TestCase):
         self.select(["AMZN", "AAPL"])
         self.assertEqual(desk.details.value, "AMZN")
         self.assertIn("Inspect AMZN", desk.detail_view.value)
+
+    def test_builtin_examples_have_materials_and_citations_without_a_workbook(self):
+        desk = self.desk
+        self.assertIn("Stock snapshot loaded", desk.materials.value)
+        self.assertIn("Reading notes loaded", desk.materials.value)
+        self.assertIn("workbook not loaded", desk.workbook_status.value)
+        for label, question in desk.samples.options[1:]:
+            with self.subTest(question=question):
+                desk.samples.value = question
+                desk.ask.click()
+                self.assertIn("Offline RAG", desk.history[0])
+                self.assertRegex(desk.history[0], r"Evidence \([1-9]\d*\)")
+                self.assertRegex(desk.history[0], r"\[S-[A-Z]+\]" if label.startswith("Stock") else r"\[K\d+\]")
 
     def test_static_preview_uses_the_injected_snapshot_universe(self):
         frame = self.desk.frame.loc[["AAPL", "MSFT"]].copy()
@@ -178,7 +197,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Unrated", after["text"])
         self.assertNotIn("Cluster rank = 4", after["text"])
 
-    def test_failed_edits_and_empty_model_preserve_valid_state(self):
+    def test_failed_edits_and_empty_question_preserve_valid_state(self):
         desk = self.desk
         self.select([])
         self.assertEqual(desk.selected, DEFAULT_SYMBOLS)
@@ -186,10 +205,9 @@ class DashboardTests(unittest.TestCase):
         self.select(["BAD?"])
         self.assertIn("Invalid ticker", desk.notice.value)
         self.assertEqual(desk.selected, DEFAULT_SYMBOLS)
-        desk.backend.value = "ollama"
-        desk.question.value = "What is PEG?"
+        desk.question.value = "  "
         desk.ask.click()
-        self.assertIn("installed Ollama model", desk.chat_notice.value)
+        self.assertIn("Enter a question.", desk.chat_notice.value)
         self.assertFalse(desk.ask.disabled)
 
 

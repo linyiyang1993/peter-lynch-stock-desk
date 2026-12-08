@@ -10,9 +10,7 @@ import json
 from pathlib import Path
 import re
 import unicodedata
-from unittest.mock import patch
 
-import assistant_engine
 from assistant_engine import LynchAssistant
 from market import DEFAULT_SYMBOLS, load_snapshot, screen
 from ui import stock_evidence
@@ -120,27 +118,8 @@ def _score(case, answer):
     return content, False
 
 
-def _arm(assistant, case, stocks, model):
-    requests = Counter()
-    failures = []
-    proposals = []
-    real_request = assistant_engine._local_request
-
-    # Count actual requests at the transport boundary and delegate them unchanged.
-    # An unreachable Ollama, an invalid plan and a scope abstention remain distinguishable.
-    def measured_request(path, payload):
-        requests[path] += 1
-        try:
-            return real_request(path, payload)
-        except Exception:
-            failures.append(path)
-            raise
-
-    def capture(packet, plan):
-        proposals.append(plan)
-
-    with patch.object(assistant_engine, "_local_request", measured_request):
-        reply = assistant.ask(case.question, stocks, universe=DEFAULT_SYMBOLS, model=model, observer=capture)
+def _arm(assistant, case, stocks):
+    reply = assistant.ask(case.question, stocks, universe=DEFAULT_SYMBOLS)
     content, passed = _score(case, reply)
     trace = reply["trace"]
     return {
@@ -148,8 +127,6 @@ def _arm(assistant, case, stocks, model):
         "decision": trace.get("decision"), "reason": trace.get("reason"),
         "sources": [{"id": s["id"], "source": s["source"]} for s in reply["sources"]],
         "text": reply["text"], "workbook_match": trace.get("workbook_match"),
-        "chat_requests": requests["/api/chat"], "preflight_requests": requests["/api/show"],
-        "proposals": len(proposals), "observed_plans": proposals, "service_failure": bool(failures),
     }
 
 
@@ -164,21 +141,13 @@ def _totals(rows, arm):
     return {
         "cases": len(results), "passed": sum(r["passed"] for r in results),
         "content_correct": sum(r["content_correct"] for r in results),
-        "preflight_requests": sum(r["preflight_requests"] for r in results),
-        "chat_requests": sum(r["chat_requests"] for r in results),
-        "proposals": sum(r["proposals"] for r in results),
-        "service_failures": sum(r["service_failure"] for r in results),
-        "model_releases": sum(r["mode"] == "ollama" for r in results),
-        "passing_model_releases": sum(r["mode"] == "ollama" and r["passed"] for r in results),
-        "extractive_fallbacks": sum(r["mode"] == "extractive-fallback" for r in results),
-        "passing_fallbacks": sum(r["mode"] == "extractive-fallback" and r["passed"] for r in results),
         "correct_abstentions": sum(r["mode"] == "abstained" and r["passed"] for r in results),
         "modes": dict(Counter(r["mode"] for r in results)),
         "by_group": groups,
     }
 
 
-def run(workbook, model=None, on_case=None):
+def run(workbook, on_case=None):
     """Compare the same application with and without a workbook. Callback runs once per pair."""
     if workbook is None:
         raise ValueError("Supply the course XLSX file for the workbook-enabled arm.")
@@ -191,12 +160,12 @@ def run(workbook, model=None, on_case=None):
         row = {"id": case.id, "group": case.group, "label": case.label, "question": case.question,
                "expected": {"sources": list(case.sources), "locators": [_locator(s) for s in case.sources],
                             "facts": case.facts, "policy": case.policy},
-               "before": _arm(before, case, stocks, model), "after": _arm(after, case, stocks, model)}
+               "before": _arm(before, case, stocks), "after": _arm(after, case, stocks)}
         rows.append(row)
         if on_case is not None:
             on_case(row)
     return {
-        "registered": len(CASES), "model": model, "workbook_sha256": after.workbook.digest,
+        "registered": len(CASES), "workbook_sha256": after.workbook.digest,
         "casebook_sha256": sha256(json.dumps(casebook, sort_keys=True).encode()).hexdigest(),
         "summary": {arm: _totals(rows, arm) for arm in ("before", "after")}, "rows": rows,
     }
@@ -205,10 +174,9 @@ def run(workbook, model=None, on_case=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workbook", type=Path, help="Path to the course question-and-answer XLSX")
-    parser.add_argument("--model", help="Installed local Ollama model. Omit for offline evidence mode.")
     parser.add_argument("--details", action="store_true", help="Include each question, both answers and their receipts.")
     args = parser.parse_args()
-    result = run(args.workbook, args.model)
+    result = run(args.workbook)
     if not args.details:
         result.pop("rows")
     print(json.dumps(result, ensure_ascii=False, indent=2))

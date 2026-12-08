@@ -1,7 +1,6 @@
-"""Offline regression and local-generation contract checks. Run with python -m unittest test_assistant."""
-import json
+"""Offline checks for note retrieval, portfolio scope and released source citations."""
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from assistant_engine import LynchAssistant
 
@@ -19,8 +18,8 @@ class RagChecks(unittest.TestCase):
             "JNJ": {"Screen": "Unrated", "Reason": "No data in snapshot"},
         }
 
-    def ask(self, question, model=None):
-        return self.bot.ask(question, self.portfolio, model=model)
+    def ask(self, question):
+        return self.bot.ask(question, self.portfolio)
 
     def test_lynch_and_glossary_retrieval(self):
         for question, primary in [
@@ -74,83 +73,11 @@ class RagChecks(unittest.TestCase):
         self.assertEqual(reply["sources"][0]["source"], "Uploaded")
         self.assertEqual(self.bot.ask(query, {"AAPL": dict(row, **{"As of": "2020-06-30"})})["mode"], "abstained")
 
-    def test_invalid_local_port_explained(self):
-        with patch.dict("os.environ", {"LYNCH_OLLAMA_PORT": "65536"}):
-            answer = self.ask("What is PEG?", model="unit-test")
-        self.assertIn("LYNCH_OLLAMA_PORT", answer["trace"]["fallback_reason"])
-
-    def test_local_http_client_uses_legacy_default_or_configured_loopback_port(self):
-        for environment, port in [({}, 11434), ({"LYNCH_OLLAMA_PORT": "49123"}, 49123)]:
-            with self.subTest(port=port), patch.dict("os.environ", environment, clear=True), \
-                    patch("assistant_engine.HTTPConnection") as connect:
-                responses = []
-                for body in ({"model_info": {"general.architecture": "test"}},
-                             {"message": {"content": '{"sentences":[1]}'}}):
-                    response = Mock(status=200)
-                    response.read.return_value = json.dumps(body).encode()
-                    responses.append(response)
-                transport = connect.return_value
-                transport.getresponse.side_effect = responses
-                answer = self.ask("What is PEG?", model="unit-test")
-                self.assertEqual(answer["mode"], "ollama")
-                self.assertEqual([call.args for call in connect.call_args_list],
-                                 [("127.0.0.1", port), ("127.0.0.1", port)])
-                self.assertEqual([call.args[:2] for call in transport.request.call_args_list],
-                                 [("POST", "/api/show"), ("POST", "/api/chat")])
-                self.assertEqual(transport.close.call_count, 2)
-
-    def test_model_wire_contract_follows_the_evidence_source(self):
-        from test_workbook import make_workbook
-
-        birth = "When was Peter Lynch born?"
-        bot = LynchAssistant(workbook=make_workbook([[birth, "January 19, 1944.", "Biography"]]))
-        for question, plan, schema_key, mode, citation in [
-            (birth, {"row_id": "W1-R2"}, "row_id", "ollama", "W1-R2"),
-            (birth, {"row_id": "NO_EVIDENCE"}, "row_id", "abstained", None),
-            (birth, {"row_id": "W9-R99"}, "row_id", "extractive-fallback", "W1-R2"),
-            (birth, {"row_id": True}, "row_id", "extractive-fallback", "W1-R2"),
-            (birth, {"sentences": [1]}, "row_id", "extractive-fallback", "W1-R2"),
-            ("What is PEG?", {"sentences": [1]}, "sentences", "ollama", "K02"),
-            ("What is AAPL's operating margin?", {"sentences": [1, 2]}, "sentences", "ollama", "S-AAPL"),
-        ]:
-            with self.subTest(question=question, plan=plan), patch("assistant_engine._local_request") as transport:
-                transport.side_effect = [{"model_info": {"general.architecture": "fixture"}},
-                                         {"message": {"content": json.dumps(plan)}}]
-                reply = bot.ask(question, self.portfolio, model="unit-test")
-                self.assertEqual(reply["mode"], mode, reply["text"])
-                path, payload = transport.call_args.args
-                self.assertEqual(path, "/api/chat")
-                self.assertFalse(payload["stream"])
-                self.assertEqual(payload["format"]["required"], [schema_key])
-                if citation:
-                    self.assertIn(f"[{citation}]", reply["text"])
-                else:
-                    self.assertEqual(reply["sources"], [])
-                if mode == "extractive-fallback":
-                    self.assertTrue(reply["trace"]["fallback_reason"])
-
     def test_current_portfolio_only(self):
         self.assertIn("AAPL.", self.ask("List the long candidates")["text"])
         other = self.bot.ask("List the long candidates", {"MSFT": self.portfolio["MSFT"]})
         self.assertIn("Long in this selection: none.", other["text"])
         self.assertNotIn("AAPL", other["text"])
-
-    def test_local_generation_is_source_verified(self):
-        question = "What's AAPL's operating margin?"
-        legal = {"sentences": [1, 2]}
-        bad = [{"sentences": [1]}, {"sentences": [2]}, {"sentences": [1, 1, 2]}, {"sentences": [999]}, {"sentences": []}, {"sentences": [True]},
-               {"claims": ["invented value 80%"]}, {"sentences": [1], "text": "80%"}]
-        for plan, expected in [(legal, "ollama")] + [(v, "extractive-fallback") for v in bad]:
-            with self.subTest(plan=plan), patch("assistant_engine._local_request") as transport:
-                transport.side_effect = [
-                    {"model_info": {"general.architecture": "test"}},
-                    {"message": {"content": json.dumps(plan)}},
-                ]
-                answer = self.ask(question, model="unit-test")
-                self.assertEqual(answer["mode"], expected)
-                self.assertIn("34.46%", answer["text"])
-                self.assertNotIn("80%", answer["text"])
-                self.assertEqual([call.args[0] for call in transport.call_args_list], ["/api/show", "/api/chat"])
 
     def test_evidence_must_support_the_specific_subject_and_attribution(self):
         unsupported = (
@@ -160,13 +87,11 @@ class RagChecks(unittest.TestCase):
             "What did Lynch pay for Apple?", "What was Peter Lynch's purchase price for AAPL?",
             "Did Peter Lynch recommend using ROA?", "Who was Peter Lynch's mentor?",
         )
-        with patch("assistant_engine._local_request") as transport:
-            for question in unsupported:
-                with self.subTest(question=question):
-                    answer = self.ask(question, model="unit-test")
-                    self.assertEqual(answer["mode"], "abstained")
-                    self.assertEqual(answer["sources"], [])
-            transport.assert_not_called()
+        for question in unsupported:
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertEqual(answer["mode"], "abstained")
+                self.assertEqual(answer["sources"], [])
         for question, source in [
             ("How does Peter Lynch assess cyclicals?", "K15"),
             ("What did Peter Lynch say about market saturation?", "K14"),
@@ -190,7 +115,7 @@ class RagChecks(unittest.TestCase):
             row = dict(self.portfolio["AAPL"], **{key: value})
             self.assertEqual(self.bot.ask("AAPL ROA?", {"AAPL": row})["mode"], "abstained")
 
-    def test_altered_retrieval_and_observer_isolation(self):
+    def test_altered_or_unrelated_reading_cannot_be_published(self):
         note = dict(self.bot.index.search("What is PEG?")[0])
         with patch.object(self.bot.index, "search", return_value=[dict(note, text="An invented formula.")]):
             rejected = self.ask("What is PEG?")
@@ -201,15 +126,15 @@ class RagChecks(unittest.TestCase):
             self.assertEqual(self.ask("What is PEG?")["mode"], "abstained")
         self.assertEqual(self.ask("WHAT IS TSLA'S ROA?")["mode"], "abstained")
 
-        def observer(packet, plan):
-            self.assertIsInstance(packet.pieces, tuple)
-            plan["sentences"][:] = [1, 2]
-        with patch("assistant_engine._local_request") as transport:
-            transport.side_effect = [{"model_info":{"name":"test"}},
-                                     {"message":{"content":'{"sentences":[2]}'}}]
-            answer = self.bot.ask("What is PEG?", model="test", observer=observer)
-        self.assertEqual(answer["trace"]["decision"], "fallback")
-        self.assertIn("omits a required", answer["trace"]["reason"])
+    def test_unbound_passage_cannot_be_published(self):
+        from desk_evidence import Evidence, EvidencePacket, Piece, render_answer
+        row = Evidence("A", "Title", "The recorded fact.", "Source")
+        altered = EvidencePacket((row,), (Piece("A", "Something else."),), (1,))
+        with self.assertRaisesRegex(ValueError, "cannot be located"):
+            render_answer(altered, (1,), {})
+        valid = EvidencePacket.from_records([row])
+        with self.assertRaisesRegex(ValueError, "required evidence"):
+            render_answer(valid, (), {})
 
     def test_snapshot_mismatch_and_trace(self):
         mixed = dict(self.portfolio, MSFT=dict(self.portfolio["MSFT"], **{"As of":"2025-11-30"}))
@@ -219,24 +144,6 @@ class RagChecks(unittest.TestCase):
         self.assertEqual(fresh["trace"]["decision"], "accepted")
         self.assertNotEqual(fresh["trace"]["snapshot_sha256"], refused["trace"]["snapshot_sha256"])
         self.assertEqual(fresh["trace"]["required_positions"], [1, 2, 3])
-
-    def test_slurm_thread_allocation(self):
-        for allocation, expected in [("4", 4), ("0", None), ("broken", None), ("", None)]:
-            with self.subTest(allocation=allocation), patch.dict("os.environ", {"SLURM_CPUS_PER_TASK": allocation}), patch("assistant_engine._local_request") as transport:
-                transport.side_effect = [
-                    {"model_info": {"general.architecture": "test"}},
-                    {"message": {"content": '{"sentences":[1]}'}},
-                ]
-                self.assertEqual("ollama", self.ask("What is PEG?", model="unit-test")["mode"])
-                options = transport.call_args_list[-1].args[1]["options"]
-                self.assertEqual(options.get("num_thread"), expected)
-
-    def test_model_unavailable_falls_back(self):
-        with patch("assistant_engine._local_request", side_effect=ConnectionRefusedError):
-            answer = self.ask("What is PEG?", model="unavailable")
-        self.assertEqual(answer["mode"], "extractive-fallback")
-        self.assertIn("fallback_reason", answer["trace"])
-        self.assertEqual(answer["sources"][0]["id"], "K02")
 
 
 if __name__ == "__main__":

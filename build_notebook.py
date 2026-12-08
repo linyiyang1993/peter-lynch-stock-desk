@@ -34,177 +34,119 @@ def include(path):
     return code(f"%%desk_file {path}\n" + (ROOT / path).read_text(encoding="utf-8"), hidden=True)
 
 
+RUNTIME = ("market", "desk_evidence", "workbook_schema", "workbook_semantic",
+           "workbook_index", "workbook_evidence", "assistant_engine", "ui")
+
+
 def build(path):
     sections = [
         markdown("""
         # Peter Lynch Stock Desk
 
-        **CSYE 7380 · GenAI final project** &nbsp; | &nbsp; Fundamentals and retrieval-augmented Q&A
+        Use the same Jupyter dashboard to compare company fundamentals and ask questions about the readings. In JupyterLab, choose **Run → Run All Cells**, then scroll to **Stock desk**. The notebook includes the course stock snapshot, 16 teaching notes and the Python application.
 
-        In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update. The saved dashboard shows the default result before a kernel starts.
+        Use Python 3.11 or later. In a clone of the project, install `pip install -r requirements.txt` in the kernel environment. If you have only this notebook, install `jupyterlab ipywidgets pandas scikit-learn openpyxl jsonschema` in that environment. All built-in examples run offline after installation.
 
-        The notebook contains the application, course snapshot, attributed readings and regression suite. A fresh Python 3.11+ environment needs `pip install "jupyterlab>=4,<5" "ipywidgets>=8.1,<9" "jsonschema>=4.18,<5" "pandas>=2.2,<3" "scikit-learn>=1.5,<1.9" "openpyxl>=3.1,<4"`. The default evidence mode runs offline. The desk first checks the course project's scratch copy at `data/Peter Lynch Data.xlsx`. For a local demo, place the updated `Peter Lynch Data (1).xlsx` beside the notebook. The older filename `Peter Lynch Data.xlsx` also works. Use **Analyst chat → Load Q&A Excel** to choose a workbook for this session.
-
-        For model-assisted Q&A, run Ollama on the **same host as the notebook kernel**, install a local model with `ollama pull qwen2.5:0.5b`, then choose **Local Ollama** and enter that model name. The chat shows which mode produced each answer. [Ollama local API](https://docs.ollama.com/api/introduction)
+        To add course Q&A, place **Peter Lynch Data (1).xlsx** or **Peter Lynch Data.xlsx** beside the notebook, or open **Analyst chat → Load Q&A Excel** and select a file. The chat shows the workbook name and indexed row count when loaded. Workbook citations display the worksheet and original Excel row.
         """),
         markdown("""
-        ### Implementation and inputs
+        ## Inputs and source code
 
-        Expand the folded source cells to present the code. The first cell creates a private, temporary project directory. On this course cluster it uses the project's scratch space. On another machine it uses the system temporary directory. Each run uses its own copy of the bundled inputs.
+        Expand the folded cells to inspect the inputs or implementation. Running them writes the embedded files to a new temporary session directory. On the course cluster, the default directory is inside project scratch. Set `LYNCH_SCRATCH` before launching Jupyter to choose another location.
         """),
         code("""
         from pathlib import Path
         from getpass import getuser
+        from tempfile import TemporaryDirectory, gettempdir
         import importlib
         import os
         import sys
-        import tempfile
         from IPython.core.magic import register_cell_magic
 
         course_scratch = Path("/scratch") / getuser() / "projects" / "lynch_lab"
-        default_root = course_scratch / "tmp" if course_scratch.parent.is_dir() else Path(tempfile.gettempdir())
+        default_root = course_scratch / "tmp" if course_scratch.is_dir() else Path(gettempdir())
         scratch = Path(os.environ.get("LYNCH_SCRATCH", default_root)).expanduser().resolve()
         scratch.mkdir(parents=True, exist_ok=True)
-        previous_session = globals().get("_desk_session")
-        if previous_session is not None:
-            sys.path[:] = [p for p in sys.path if p != previous_session.name]
-            previous_session.cleanup()
-        _desk_session = tempfile.TemporaryDirectory(prefix="lynch-desk-", dir=scratch)
+        if "_desk_session" in globals():
+            sys.path.remove(_desk_session.name)
+            _desk_session.cleanup()
+        _desk_session = TemporaryDirectory(prefix="lynch-desk-", dir=scratch)
         desk_dir = Path(_desk_session.name)
         sys.path.insert(0, str(desk_dir))
-        for module in ("market", "assistant_engine", "ui", "test_market", "test_assistant", "test_ui",
-                       "answer_harness", "harness_eval", "model_replay", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_notes", "test_workbook"):
+        for module in RUNTIME_MODULES:
             sys.modules.pop(module, None)
 
         @register_cell_magic
         def desk_file(relative_path, body):
-            target = desk_dir / relative_path.strip()
-            if not target.resolve().is_relative_to(desk_dir):
+            target = (desk_dir / relative_path.strip()).resolve()
+            if not target.is_relative_to(desk_dir):
                 raise ValueError("Use a file inside the notebook session directory.")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(body.rstrip("\\n") + "\\n", encoding="utf-8")
             importlib.invalidate_caches()
-        """, hidden=True),
+        """.replace("RUNTIME_MODULES", repr(RUNTIME)), hidden=True),
         markdown("""
-        **Data and readings.** The handout's saved Yahoo Finance table includes 30 fields for 20 firms and omits the middle 10 ticker columns. The quote date was not recorded. The CSV preserves the printed values and missing entries before the handout's fill and inversion steps. The default stock selection uses its original 30 Dow tickers. Each JSONL reading contains our teaching summary, search phrases and its source. To extend the corpus, add a passage with a unique ID and rebuild the index by running the notebook.
+        **Data.** The supplied snapshot preserves the 30 fields printed for 20 firms in the assignment. The default selection contains all 30 listed tickers. The ten without observations appear under **Unrated**. The handout did not record the observation date. Each teaching note includes an identifier, reading passage and source.
         """),
-        include("data/course_snapshot.csv"),
-        include("data/lynch_notes.jsonl"),
+        include("data/course_snapshot.csv"), include("data/lynch_notes.jsonl"),
         markdown("""
-        **Fundamentals and clustering.** Sales yield is revenue per share divided by share price. The value score rescales sales yield to a 0–1 range within the selected eligible stocks. Quality averages the separately scaled return on assets and operating margin. A constant input receives 0.5. K-means fits four groups on these two coordinates with a fixed seed. The highest and lowest average centroid scores identify the long and short candidates. A tied extreme has no directional signal.
-
-        The handout hard-coded cluster labels 3 and 2 and plotted the first two columns of a wider feature matrix. Ranking centroids and plotting the actual fitting coordinates make the labels interpretable after the selection changes. Cross-industry differences can drive a cluster. This single observation supports a fundamentals screen and contains no realized strategy returns.
+        **Stock screening.** Sales yield is revenue per share divided by price. Value rescales sales yield within the selected peers. Quality averages scaled return on assets and operating margin. K-means groups the two scores into four clusters. Centroid ranks determine the long and short candidates. This is a single cross-sectional observation.
         """),
         include("market.py"),
         markdown("""
-        **RAG and harness.** The notebook fits a BM25 retrieval index from the bundled readings and looks up company facts in the active screen. Every question goes through AnswerHarness. It checks the request against the snapshot, freezes the eligible evidence, and verifies the model’s proposed sentence IDs and required facts before publishing a cited answer. Scope decisions and recovery are visible in the trace. In local-model mode Ollama selects a workbook row ID or numbered stock and reading sentences. The harness verifies the selections before rendering. Unknown spreadsheet headers can use a local model to propose column roles; the full JSON Schema and registered physical column numbers validate the binding. Unsupported requests and model failures appear explicitly in the UI. For questions about a named investor, the harness checks whether a passage supports the attribution and the requested topic together. The RAG work here is fitting the corpus index and grounding answers. Base model weights stay fixed.
+        **Offline RAG.** The application fits a retrieval index over the teaching notes, reads company facts from the active stock selection, and can index an uploaded Excel workbook. It returns source excerpts and keeps each citation linked to its stock, note or worksheet row. The chat shows the supporting material for each answer.
         """),
-        include("answer_harness.py"),
-        include("workbook_schema.py"),
-        include("workbook_index.py"),
-        include("workbook_evidence.py"),
-        include("assistant_engine.py"),
-        markdown("""
-        **User interface.** Both tabs read the same active snapshot. A CSV import replaces the dataset in one operation. To use a custom symbol alongside Dow peers, supply all those rows in a single sourced and dated CSV. Change the basket and press **Apply selection** to refit. The dashboard clears answers from the previous selection.
-        """),
+        *(include(f"{name}.py") for name in RUNTIME if name not in {"market", "ui"}),
         include("ui.py"),
         markdown("""
         <a id="stock-desk"></a>
 
         ## Stock desk
 
-        **Stock screen** opens on the course Dow universe. **Analyst chat** accepts questions in English and shows the source passages and harness trace under each answer. Run the cell below in a live kernel to use the controls."""),
+        Open **Analyst chat**, select a built-in example, and press **Ask**. Expand **Evidence** under the answer. In **Stock screen**, open the selection editor, change the peer group and click **Apply selection** to update the chart, table and chat together.
+        """),
         code("""
         from IPython.display import display
-        from ui import Dashboard, snapshot_html
+        from ui import Dashboard
 
         desk = Dashboard()
-        # HTML is also supplied for exported notebooks without a widget manager.
-        bundle = desk.view._repr_mimebundle_()
-        bundle["text/html"] = snapshot_html(desk.frame, desk.selected)
-        display(bundle, raw=True)
+        display(desk.view)
         """, name="stock-desk-ui"),
         markdown("""
-        ### Inspect one answer
+        ### Trace one stock answer
 
-        The same public chat method serves the UI and this cell. The answer's stock citation can be checked against Apple's operating margin in the table above.
+        This cell asks the same RAG backend used by the button. Compare the cited figure with **Stock screen → Inspect stock → AAPL**.
         """),
         code("""
         question = "What is AAPL's operating margin?"
-        answer = desk.bot.ask(question, stock_evidence=desk.evidence, universe=desk.known)
-        print(answer["text"])
-        print("Evidence retrieved:", ", ".join(answer["trace"]["retrieved_ids"]))
-
-        for question in ("What does Peter Lynch say about market saturation?",
-                         "What was Peter Lynch's purchase price for AAPL?",
-                         "How does Buffett use PEG?"):
-            reply = desk.bot.ask(question, stock_evidence=desk.evidence, universe=desk.known)
-            print(f"\\n{question} [{reply['mode']}]")
-            print(reply["text"])
-        """),
+        reply = desk.bot.ask(question, stock_evidence=desk.evidence, universe=desk.known)
+        print(question)
+        print(reply["text"])
+        for source in reply["sources"]:
+            print(f"[{source['id']}] {source['title']} · {source['source']}")
+        """, name="stock-answer"),
         markdown("""
-        ### Regression harness
+        ### Verify the built-in examples
 
-        Run these cells after changing a source note, screening rule or UI control. The checks exercise numeric values and units, cluster labels, missing-data handling, stock selection, citations, model failures and widget state. The model transport contract tests use controlled responses and run without network access.
+        These checks use a fresh dashboard with the embedded materials. They exercise the **Ask** button, stock selection and reading citations without an Excel file.
         """),
-        include("test_market.py"), include("test_assistant.py"), include("test_ui.py"), include("test_workbook.py"),
-        include("test_workbook_schema.py"), include("test_notes.py"),
         code("""
-        import unittest
-        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes
-        suites = [unittest.defaultTestLoader.loadTestsFromModule(m)
-                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_notes)]
-        result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(unittest.TestSuite(suites))
-        assert result.wasSuccessful(), "Open the failures above before presenting."
-        """, name="regression-harness"),
-        markdown("""
-        ### What does the harness change?
+        from assistant_engine import LynchAssistant
 
-        **Paired publication checks.** In both arms the question, evidence and model proposal are identical. The baseline renders the requested evidence IDs directly. The production harness verifies the plan and binds required facts before publication. The replay below includes ordinary proposals and deliberate faults, which are reported separately.
-        """),
-        include("harness_eval.py"),
-        include("model_replay.py"),
-        code("""
-        import pandas as pd
-        from IPython.display import display
-        from harness_eval import run_paired_eval
-        replay = run_paired_eval()
-        outcomes = pd.DataFrame(replay["cases"])
-        display(outcomes[["case", "control", "baseline_correct", "gated_correct", "gate_decision"]])
-        counts = replay["summary"]
-        print(f"Direct selection: {counts['baseline_correct']}/{counts['pairs']}. "
-              f"Harness: {counts['gated_correct']}/{counts['pairs']}. "
-              f"Valid plans preserved: {counts['valid_preserved']}/{counts['ordinary_cases']}.")
-        print("Extractive fallbacks:", counts["extractive_fallbacks"])
-
-        """, name="paired-fault-replay"),
-        markdown("""
-        **Repeat the live-model comparison.** With a local Ollama service on the kernel host, run the following code in a new cell. It makes one model call per case, retains the raw proposal, and scores the two renderings against ticker-bound facts or sourced definitions. Each question has equal weight. Service failures are recorded separately.
-
-        ```python
-        from model_replay import run
-        live = run(model="qwen2.5:0.5b")
-        print({k: v for k, v in live.items() if k != "results"})
-        ```
-        """),
+        check = Dashboard(assistant=LynchAssistant())
+        check.samples.value = "What is AAPL's operating margin?"
+        check.ask.click()
+        assert check.evidence["AAPL"]["Operating margin"] in check.history[0]
+        assert "[S-AAPL]" in check.history[0]
+        check.samples.value = "What is PEG?"
+        check.ask.click()
+        assert "[K02]" in check.history[0]
+        check.tags.value = ["MSFT"]
+        check.apply.click()
+        assert check.selected == ("MSFT",) and not check.history
+        print("Passed stock-value and reading citations, and selection refresh.")
+        """, name="check-built-in-examples"),
     ]
-    receipt_path = ROOT / "validation_summary.json"
-    if receipt_path.exists():
-        check = json.loads(receipt_path.read_text())
-        if all(hashlib.sha256((ROOT / filename).read_bytes()).hexdigest() == fingerprint
-               for filename, fingerprint in check["paired_source_sha256"].items()):
-            sections.append(markdown(f"""
-            ### Measured result on the registered questions
-
-            On job `{check['job_id']}`, the local `{check['model']}` model produced a plan for
-            **{check['paired']}/{check['registered']}** registered questions. Scored on the required
-            fact or definition plus its citation, direct rendering passed **{check['bare_correct']}/{check['registered']}**
-            and the harness passed **{check['harness_correct']}/{check['registered']}**.
-            The harness used verified extractive fallback on **{check['fallbacks']}** cases.
-            Each pair shared one snapshot, one retrieval result, and one actual model proposal.
-            These are development checks on eight English questions in one teaching snapshot.
-            They measure the publication step and give no estimate of open-ended chat or investment performance.
-            """))
     doc = {"nbformat": 4, "nbformat_minor": 5, "cells": sections, "metadata": {
         "kernelspec": {"name": "python3", "display_name": "Python 3 (ipykernel)", "language": "python"},
         "language_info": {"name": "python"},

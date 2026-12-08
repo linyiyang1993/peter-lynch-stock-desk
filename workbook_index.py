@@ -19,8 +19,9 @@ from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from answer_harness import Evidence
+from desk_evidence import Evidence
 from workbook_schema import bind_sheet
+from workbook_semantic import local_models
 
 
 def _normalize_text(text):
@@ -57,6 +58,10 @@ class WorkbookCandidate:
     bm25_score: float
     semantic_score: float
     exact: bool
+    dense_score: float | None = None
+    passage_logit: float | None = None
+    question_logit: float | None = None
+    lexical_score: float | None = None
 
 
 class WorkbookIndex:
@@ -122,6 +127,10 @@ class WorkbookIndex:
         self.catalog = MappingProxyType(records)
         self.sheet_counts = MappingProxyType(counts)
         self._rows = tuple(records.values())
+        self._models = local_models()
+        self.retrieval_backend = ("BM25/TF-IDF/LSA + E5-small-v2 + MS MARCO MiniLM-L6"
+                                  if self._models else "BM25/TF-IDF/LSA")
+        self._dense_rows = None
         questions = tuple(_normalize_text(row.title) for row in self._rows)
         answers = tuple(_normalize_text(row.text) for row in self._rows)
         self._question_text = np.array(questions, dtype=object)
@@ -161,6 +170,29 @@ class WorkbookIndex:
             with threadpool_limits(limits=1):
                 self._latent_rows = normalize(self._lsa.fit_transform(joint))
 
+    def _semantic_ranking(self, question, scores, top_k):
+        """Retrieve independently on lexical and E5 similarity, then read each candidate's answer."""
+        if self._dense_rows is None:
+            self._dense_rows = self._models.corpus(self._rows, self.digest)
+        query_vector = self._models.encode([question], "query: ")[0]
+        with threadpool_limits(limits=1):
+            dense = self._dense_rows @ query_vector
+        width = max(40, top_k)
+        pool = list(dict.fromkeys([*np.argsort(-dense, kind="stable")[:width],
+                                   *np.argsort(-scores, kind="stable")[:width]]))
+        rows = [self._rows[i] for i in pool]
+        passage = self._models.relevance(question, [r.title + "\n" + r.text for r in rows])
+        question_match = self._models.relevance(question, [r.title for r in rows])
+        # FAQ answers often start with a pronoun or a bare date. Read the answer
+        # with its original question, then independently test question similarity.
+        combined = (passage + question_match) / 2
+        relevance = 1 / (1 + np.exp(-np.clip(combined / 3, -30, 30)))
+        reranked = 0.75 * relevance + 0.20 * dense[pool] + 0.05 * scores[pool]
+        result = {i: (float(dense[i]), float(passage[j]), float(question_match[j]), float(scores[i])) for j, i in enumerate(pool)}
+        order = [pool[j] for j in np.argsort(-reranked, kind="stable")[:top_k]]
+        scores[pool] = reranked
+        return order, result
+
     def search(self, question, top_k=8):
         """Rank rows by similarity, retaining all exact question ties even beyond top_k."""
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
@@ -192,10 +224,14 @@ class WorkbookIndex:
         # Stable sorting preserves workbook order for equal scores. In particular,
         # equally worded questions retain separate evidence IDs and source rows.
         exact_rows = np.flatnonzero(exact)
-        if len(exact_rows) >= top_k:
+        signals = {}
+        if self._models is not None and not len(exact_rows):
+            order, signals = self._semantic_ranking(question, scores, top_k)
+        elif len(exact_rows) >= top_k:
             order = exact_rows
         else:
             order = np.argsort(-scores, kind="stable")[:top_k]
         return tuple(WorkbookCandidate(self._rows[i], float(scores[i]), float(word[i]),
-                                       float(char[i]), float(bm25[i]), float(semantic[i]), bool(exact[i]))
+                                       float(char[i]), float(bm25[i]), float(semantic[i]), bool(exact[i]),
+                                       *signals.get(i, (None, None, None, None)))
                      for i in order if scores[i] > 0)

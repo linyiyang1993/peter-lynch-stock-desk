@@ -4,7 +4,7 @@ The notebook includes all 16 short teaching notes and the course stock snapshot.
 
 ## Course Q&A workbook
 
-The revised **Peter Lynch Data (1).xlsx** has 6,052 usable question–answer pairs. Risk Management now has 1,000 entries, including the 750 new entries at physical rows 252–1001. Personal Life, Strategy Development, Timing and Adaptability each contain 1,000. Psychology has 1,052, including 52 Financial Ratios entries at rows 1002–1053. The preceding version had 5,302 entries. The workbook importer retains sheet names and original row numbers, including rows after blank lines. The revised file's SHA-256 is `9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7`. [Version comparison](../workbook_revision_validation.json)
+The revised **Peter Lynch Data (1).xlsx** has 6,052 usable question–answer pairs. Risk Management now has 1,000 entries, including the 750 new entries at physical rows 252–1001. Personal Life, Strategy Development, Timing and Adaptability each contain 1,000. Psychology has 1,052, including 52 Financial Ratios entries at rows 1002–1053. The preceding version had 5,302 entries. The workbook importer retains sheet names and original row numbers, including rows after blank lines. The revised file's SHA-256 is `9ff3b3746a8900a29cd2a290d63776cbf64ee5e7460a4687e97ca612a3f373b7`.
 
 These course answers have no per-row primary-source field. Some finance exercises describe the original class dashboard or hypothetical companies. Use the active stock table for observations about the portfolio on screen.
 

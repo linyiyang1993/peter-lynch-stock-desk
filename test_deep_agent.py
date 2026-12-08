@@ -9,9 +9,7 @@ from unittest.mock import patch
 
 from langchain_core.tracers.langchain import LangChainTracer
 from langsmith import tracing_context
-from langsmith.run_helpers import get_tracing_context
 
-from desk_evidence import Evidence, EvidencePacket
 from lynch_deep_agent import run_deep_agent
 
 
@@ -52,66 +50,119 @@ def ollama(dialog, show=None):
             thread.join()
 
 
-def tool_call(name, args):
-    return {"tool_calls": [{"function": {"name": name, "arguments": args}}]}
+def response(**fields):
+    return {"content": json.dumps(fields)}
+
+
+def plan(source, query, *, math=False):
+    return response(searches=[{"source": source, "query": query}], needs_calculation=math)
+
+
+class Sources:
+    def __init__(self):
+        self.calls = []
+
+    def question_values(self):
+        return []
+
+    def search_notes(self, query):
+        self.calls.append(("notes", query))
+        return []
+
+    def search_workbook(self, query):
+        self.calls.append(("workbook", query))
+        return [{"position": 1, "source_id": "W1-R2", "title": "Seminar location", "text": "Bristol."}]
+
+    def search_snapshot(self, query):
+        self.calls.append(("snapshot", query))
+        return [{"position": 2, "source_id": "S-A", "title": "Alpha", "text": "Cost 7", "number": "7"},
+                {"position": 3, "source_id": "S-B", "title": "Beta", "text": "Cost 4", "number": "4"}]
+
+    def calculate(self, operation, left, right):
+        self.calls.append((operation, left, right))
+        if operation != "difference" or (left, right) != (2, 3):
+            raise ValueError("Incompatible operands.")
+        return {"position": 4, "source_id": "D-1", "title": "difference", "text": "7 minus 4 = 3", "number": "3"}
 
 
 class DeepAgentTests(unittest.TestCase):
-    def test_runtime_executes_lookup_and_selection_in_order(self):
-        calls = []
-
-        def retrieve():
-            self.assertIs(get_tracing_context()["enabled"], False)
-            calls.append("read")
-            return EvidencePacket.from_records([
-                Evidence("W1-R2", "Where was the seminar?", "Bristol.", "Seminar!2")
-            ])
-
+    def test_agent_rewrites_an_empty_query_and_cites_the_result(self):
+        sources = Sources()
         trace = {}
-        dialog = [tool_call("lookup_evidence", {}), tool_call("select_evidence", {"positions": [1]})]
+        claims = [{"text": "The seminar was in Bristol.", "positions": [1]}]
+        dialog = [plan("notes", "presentation venue"), plan("workbook", "seminar location"),
+                  response(action="answer"), response(claims=claims)]
         with (ollama(dialog) as requests, tracing_context(enabled=True),
               patch.object(LangChainTracer, "__init__", side_effect=AssertionError("unexpected tracer")) as tracer):
-            plan = run_deep_agent("fixture", "Where was the seminar?", retrieve, trace=trace)
+            result = run_deep_agent("fixture", "Where was the seminar?", sources, trace=trace)
             tracer.assert_not_called()
-        self.assertEqual(plan, {"sentences": [1]})
-        self.assertEqual(calls, ["read"])
-        self.assertEqual(trace["deep_agent"]["tool_names"], ["lookup_evidence", "select_evidence"])
-        self.assertEqual(trace["deep_agent"]["model_requests"], 2)
-        chats = [body for path, body in requests if path == "/api/chat"]
-        self.assertEqual([[t["function"]["name"] for t in c["tools"]] for c in chats],
-                         [["lookup_evidence"], ["select_evidence"]])
-        self.assertTrue(any(m["role"] == "tool" and "Bristol." in m["content"]
-                            for m in chats[1]["messages"]))
+        self.assertEqual(sources.calls, [("notes", "presentation venue"), ("workbook", "seminar location")])
+        self.assertEqual(result, {"sentences": [1], "claims": claims})
+        runtime = trace["deep_agent"]
+        self.assertTrue(runtime["completed"])
+        self.assertEqual(runtime["tool_names"], ["research", "research", "answer"])
+        self.assertEqual(runtime["model_requests"], 4)
+        self.assertEqual(runtime["source_queries"][0]["positions"], [])
+        final = requests[-1][1]
+        self.assertIn("Bristol.", final["messages"][-1]["content"])
+        self.assertFalse(any(body.get("tools") for _, body in requests))
+
+    def test_multisource_plan_and_calculator_use_model_supplied_operands(self):
+        sources = Sources()
+        trace = {}
+        searches = [{"source": "workbook", "query": "materials"},
+                    {"source": "snapshot", "query": "Alpha and Beta cost"}]
+        claims = [{"text": "Alpha costs 3 more.", "positions": [4]}]
+        dialog = [response(searches=searches, needs_calculation=True), response(action="calculate"),
+                  response(operation="difference (signed numerical gap, left minus right)",
+                           left="2 [S-A] Cost 7", right="3 [S-B] Cost 4"), response(action="answer"),
+                  response(claims=claims)]
+        with ollama(dialog):
+            result = run_deep_agent("fixture", "What is the cost difference?", sources, trace=trace)
+        self.assertEqual(result, {"sentences": [4], "claims": claims})
+        self.assertEqual(sources.calls, [("workbook", "materials"), ("snapshot", "Alpha and Beta cost"),
+                                         ("difference", 2, 3)])
+        self.assertEqual(trace["deep_agent"]["steps"][1]["position"], 4)
+
+    def test_identical_calculation_is_not_executed_twice(self):
+        sources = Sources()
+        trace = {}
+        calculation = response(operation="difference (signed numerical gap, left minus right)",
+                               left="2 [S-A] Cost 7", right="3 [S-B] Cost 4")
+        dialog = [plan("snapshot", "cost of Alpha and Beta", math=True),
+                  response(action="calculate"), calculation, response(action="calculate"), calculation,
+                  response(action="answer"), response(claims=[{"text": "", "positions": [4]}])]
+        with ollama(dialog) as requests:
+            result = run_deep_agent("fixture", "Cost difference?", sources, trace=trace)
+        self.assertEqual(result["sentences"], [4])
+        self.assertEqual(sources.calls.count(("difference", 2, 3)), 1)
+        self.assertIn("already tried", trace["deep_agent"]["steps"][-2]["error"])
+        after_repeat = requests[-2][1]["format"]["properties"]["action"]["enum"]
+        self.assertNotIn("calculate", after_repeat)
+
+    def test_echoed_no_hit_query_gets_a_model_selected_untried_route(self):
+        trace = {}
+        sources = Sources()
+        dialog = [plan("notes", "seminar"), plan("notes", "seminar"), response(retry="Search workbook"),
+                  response(action="answer"), response(claims=[{"text": "", "positions": [1]}])]
+        with ollama(dialog):
+            result = run_deep_agent("fixture", "Where was the seminar?", sources, trace=trace)
+        self.assertEqual(sources.calls, [("notes", "seminar"), ("workbook", "seminar")])
+        self.assertEqual(result["sentences"], [1])
+        self.assertEqual(trace["deep_agent"]["query_repairs"][0]["choice"], "Search workbook")
 
     def test_unsourced_prose_cannot_become_a_selection(self):
         trace = {}
-        with ollama([{"content": "The answer is definitely London."}] * 2):
+        with ollama([{"content": "Definitely London."}]):
             with self.assertRaisesRegex(RuntimeError, "JSONDecodeError"):
-                run_deep_agent("fixture", "Where?", lambda: self.fail("Unexpected lookup"), trace=trace)
+                run_deep_agent("fixture", "Where?", Sources(), trace=trace)
         self.assertEqual(trace["deep_agent"]["tool_names"], [])
         self.assertFalse(trace["deep_agent"]["service_failure"])
 
-    def test_schema_wire_calls_are_model_supplied_and_executed_by_tool_node(self):
+    def test_empty_searches_allow_an_explicit_abstention(self):
         trace = {}
-        packet = EvidencePacket.from_records([Evidence("W1-R2", "Where?", "Bristol.", "Seminar!2")])
-        raw = lambda name, args: {"content": json.dumps({"name": name, "arguments": args})}
-        dialog = [{"content": "I can answer this."}, raw("lookup_evidence", {}),
-                  raw("select_evidence", {"positions": [1]})]
-        with ollama(dialog) as requests:
-            plan = run_deep_agent("fixture", "Where?", lambda: packet, trace=trace)
-        self.assertEqual(plan, {"sentences": [1]})
-        self.assertEqual(trace["deep_agent"]["protocols"], ["ollama_json_schema"] * 2)
-        self.assertEqual(trace["deep_agent"]["model_requests"], 3)
-        final = requests[-1][1]
-        self.assertEqual(final["format"]["properties"]["name"]["enum"], ["select_evidence"])
-        self.assertTrue(any(m["role"] == "tool" and "Bristol." in m["content"]
-                            for m in final["messages"]))
-
-    def test_model_cannot_read_and_guess_a_result_in_one_step(self):
-        dialog = [tool_call("lookup_evidence", {})]
-        dialog[0]["tool_calls"].extend(tool_call("select_evidence", {"positions": [1]})["tool_calls"])
-        trace = {}
+        dialog = [plan("notes", "day"), plan("notes", "date"), response(action="answer"), response(claims=[])]
         with ollama(dialog):
-            with self.assertRaisesRegex(RuntimeError, "outside the active phase"):
-                run_deep_agent("fixture", "Where?", lambda: self.fail("Unexpected lookup"), trace=trace)
-        self.assertEqual(trace["deep_agent"]["tool_names"], [])
+            result = run_deep_agent("fixture", "When?", Sources(), trace=trace)
+        self.assertEqual(result, {"sentences": []})
+        self.assertTrue(trace["deep_agent"]["completed"])

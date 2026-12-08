@@ -12,3 +12,11 @@ Peter_Lynch_Stock_Desk.rebuilt.ipynb
 .env
 .env.*
 Peter Lynch Data*.xlsx
+
+# Private evaluations and job receipts
+/results/
+/graph_validation.json
+/interface_validation.json
+/validation_summary.json
+/workbook_revision_validation.json
+/workbook_validation.json

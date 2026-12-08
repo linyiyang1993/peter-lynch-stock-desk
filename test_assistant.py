@@ -111,18 +111,69 @@ class RagChecks(unittest.TestCase):
 
     def test_local_generation_is_source_verified(self):
         question = "What's AAPL's operating margin?"
-        legal = {"sentences": [1, 2]}
-        bad = [{"sentences": [1]}, {"sentences": [2]}, {"sentences": [1, 1, 2]}, {"sentences": [999]}, {"sentences": []}, {"sentences": [True]},
-               {"claims": ["invented value 80%"]}, {"sentences": [1], "text": "80%"}]
-        for plan, expected in [(legal, "ollama")] + [(v, "extractive-fallback") for v in bad]:
-            def propose(model, question, retrieve, *, trace):
-                self.assertIsNotNone(retrieve())
+        def simulate(plan):
+            def propose(model, question, sources, *, trace):
+                found = sources.search_snapshot("AAPL operating margin")
+                self.assertTrue(found)
                 return plan
-            with self.subTest(plan=plan), patch("assistant_engine.run_deep_agent", side_effect=propose):
-                answer = self.ask(question, model="unit-test")
-                self.assertEqual(answer["mode"], expected)
+            with patch("assistant_engine.run_deep_agent", side_effect=propose):
+                return self.ask(question, model="unit-test")
+
+        self.assertEqual(simulate({"sentences": [1]})["mode"], "ollama")
+        self.assertEqual(simulate({"sentences": []})["mode"], "abstained")
+        for plan in ({"sentences": [1, 1]}, {"sentences": [999]}, {"sentences": [True]},
+                     {"claims": ["invented value 80%"]}, {"sentences": [1], "text": "80%"}):
+            with self.subTest(plan=plan):
+                answer = simulate(plan)
+                self.assertEqual(answer["mode"], "extractive-fallback")
                 self.assertIn("34.46%", answer["text"])
                 self.assertNotIn("80%", answer["text"])
+
+    def test_synthesis_binds_claims_and_falls_back_on_invented_numbers(self):
+        def ask_with_claim(text):
+            def propose(model, question, sources, *, trace):
+                offers = sources.search_snapshot("AAPL operating margin")
+                pos = offers[0]["position"]
+                return {"sentences": [pos], "claims": [{"text": text, "positions": [pos]}]}
+            with patch("assistant_engine.run_deep_agent", side_effect=propose):
+                return self.ask("Summarize the operating margin.", model="fixture")
+
+        with patch("assistant_engine.local_structured_request", return_value={"supported": True}):
+            answer = ask_with_claim("Apple's operating margin was 34.46%.")
+        self.assertEqual(answer["text"], "Apple's operating margin was 34.46%. [S-AAPL]")
+        with patch("assistant_engine.local_structured_request", side_effect=AssertionError("unnecessary request")):
+            answer = ask_with_claim("Apple's margin was 80%.")
+        self.assertEqual(answer["mode"], "extractive-fallback")
+        self.assertNotIn("80%", answer["text"])
+        self.assertIn("34.46%", answer["text"])
+
+    def test_model_can_quote_fragments_and_must_publish_actual_calculator_output(self):
+        def investigate(model, question, sources, *, trace):
+            a = sources.search_snapshot("AAPL operating margin")[0]["position"]
+            b = sources.search_snapshot("MSFT operating margin")[0]["position"]
+            result = sources.calculate("difference", b, a)["position"]
+            return {"sentences": [a, result], "claims": [
+                {"text": "", "positions": [a]},
+                {"text": "There was no significant difference.", "positions": [result]}]}
+        with patch("assistant_engine.run_deep_agent", side_effect=investigate):
+            answer = self.ask("Compare operating margins.", model="fixture")
+        self.assertEqual(answer["mode"], "ollama")
+        self.assertIn("5.54 percentage points", answer["text"])
+        self.assertIn("[D-1] [S-MSFT] [S-AAPL]", answer["text"])
+        self.assertNotIn("significant", answer["text"])
+
+    def test_agent_can_read_raw_evidence_when_offline_scope_gate_would_decline(self):
+        def investigate(model, question, sources, *, trace):
+            first = sources.search_snapshot("not-in-the-portfolio ZZZ")
+            self.assertFalse(first)
+            notes = sources.search_notes("asset intensity")
+            pos = next(row["position"] for row in notes if row["source_id"] == "K06")
+            return {"sentences": [pos]}
+        with patch.object(self.bot.sources, "retrieve", side_effect=AssertionError("offline gate invoked")), \
+             patch("assistant_engine.run_deep_agent", side_effect=investigate):
+            answer = self.ask("Why might factories tie up more capital?", model="fixture")
+        self.assertEqual(answer["mode"], "ollama")
+        self.assertEqual(answer["trace"]["citation_checks"], ["K06"])
 
     def test_evidence_must_support_the_specific_subject_and_attribution(self):
         unsupported = (
@@ -132,13 +183,13 @@ class RagChecks(unittest.TestCase):
             "What did Lynch pay for Apple?", "What was Peter Lynch's purchase price for AAPL?",
             "Did Peter Lynch recommend using ROA?", "Who was Peter Lynch's mentor?",
         )
-        with patch("assistant_engine._local_request") as transport:
+        with patch("assistant_engine.run_deep_agent", return_value={"sentences": []}) as agent:
             for question in unsupported:
                 with self.subTest(question=question):
                     answer = self.ask(question, model="unit-test")
                     self.assertEqual(answer["mode"], "abstained")
                     self.assertEqual(answer["sources"], [])
-            transport.assert_not_called()
+            self.assertEqual(agent.call_count, len(unsupported))
         for question, source in [
             ("How does Peter Lynch assess cyclicals?", "K15"),
             ("What did Peter Lynch say about market saturation?", "K14"),
@@ -175,14 +226,14 @@ class RagChecks(unittest.TestCase):
 
         def observer(packet, plan):
             self.assertIsInstance(packet.pieces, tuple)
-            plan["sentences"][:] = [1, 2]
-        def propose(model, question, retrieve, *, trace):
-            retrieve()
-            return {"sentences": [2]}
+            plan["sentences"][:] = [999]
+        def propose(model, question, sources, *, trace):
+            results = sources.search_notes("PEG")
+            return {"sentences": [results[1]["position"]]}
         with patch("assistant_engine.run_deep_agent", side_effect=propose):
             answer = self.bot.ask("What is PEG?", model="test", observer=observer)
-        self.assertEqual(answer["trace"]["decision"], "fallback")
-        self.assertIn("omits a required", answer["trace"]["reason"])
+        self.assertEqual(answer["trace"]["decision"], "accepted")
+        self.assertEqual(answer["trace"]["published_positions"], [2])
 
     def test_snapshot_mismatch_and_trace(self):
         mixed = dict(self.portfolio, MSFT=dict(self.portfolio["MSFT"], **{"As of":"2025-11-30"}))

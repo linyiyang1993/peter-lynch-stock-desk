@@ -23,9 +23,9 @@ def make_workbook(rows):
     return stream.getvalue()
 
 
-def unsupported_proposal(model, question, retrieve, *, trace):
-    assert retrieve() is None
-    return {"sentences": [1]}
+def unsupported_proposal(model, question, sources, *, trace):
+    sources.search_workbook(question)
+    return {"sentences": []}
 
 
 class WorkbookChatTests(unittest.TestCase):

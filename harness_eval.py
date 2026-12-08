@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
-from unittest.mock import patch
+from desk_evidence import render_answer, validate_plan
 
 from assistant_engine import LynchAssistant
 from market import load_snapshot, screen
@@ -68,21 +68,19 @@ def _answers_question(text, ids, gold):
 
 def _evaluate_case(assistant, rows, case):
     proposed = json.loads(case.candidate_json)
-    observed = []
-
-    def fixed_proposal(model, question, retrieve, *, trace):
-        retrieve()
-        return json.loads(case.candidate_json)
-
-    def capture(packet, actual_plan):
-        observed.append((packet, actual_plan))
-
-    # Inject the same proposal while the production graph retrieves and checks the evidence.
-    with patch("assistant_engine.run_deep_agent", side_effect=fixed_proposal):
-        released = assistant.ask(case.question, rows, model="paired-fixture", observer=capture)
-    if len(observed) != 1 or observed[0][1] != proposed:
-        raise RuntimeError(f"The registered proposal was not captured exactly once for {case.name}.")
-    packet = observed[0][0]
+    # This frozen diagnostic compares renderers on the original offline packet.
+    # Agent-led retrieval can return different documents and is evaluated separately.
+    request = assistant.sources.intake(case.question, rows, (), None)
+    lookup = assistant.sources.retrieve(request)
+    packet = lookup.packet
+    try:
+        validate_plan(packet, proposed)
+        plan, mode = proposed, "ollama"
+        trace = {"decision": "accepted", "reason": "Registered position plan passed."}
+    except ValueError as exc:
+        plan, mode = {"sentences": list(lookup.offline_positions)}, "extractive-fallback"
+        trace = {"decision": "fallback", "reason": str(exc)}
+    released = render_answer(packet, plan, mode, trace)
     literal = _literal_candidate(packet, proposed)
     released_ids = [source["id"] for source in released["sources"] if source.get("source")]
     return {

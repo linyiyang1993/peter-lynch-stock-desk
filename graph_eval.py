@@ -39,13 +39,12 @@ def agent_usage(rows):
     """Count completed tool sequences separately from the correctness of released answers."""
     attempted = [r for r in rows if r["deep_agent"]]
     completed = [r for r in attempted
-                 if r["deep_agent"].get("tool_names") == ["lookup_evidence", "select_evidence"]
-                 and "selected_positions" in r["deep_agent"]]
+                 if r["deep_agent"].get("completed") and "selected_positions" in r["deep_agent"]]
     return {
         "attempted_cases": len(attempted),
-        "lookup_and_selection_completed": len(completed),
+        "agent_turns_completed": len(completed),
         "paraphrases_attempted": sum(r["group"] == "paraphrase" for r in attempted),
-        "paraphrases_lookup_and_selection_completed": sum(r["group"] == "paraphrase" for r in completed),
+        "paraphrases_agent_turns_completed": sum(r["group"] == "paraphrase" for r in completed),
         "agent_error_cases": [r["id"] for r in attempted if r["deep_agent"].get("error")],
         "service_failure_cases": [r["id"] for r in attempted if r["deep_agent"].get("service_failure")],
         "extractive_fallback_cases": [r["id"] for r in rows if r["mode"] == "extractive-fallback"],
@@ -64,6 +63,12 @@ def run(workbook, model=None, on_case=None):
         reply = bot.ask(question, stocks, DEFAULT_SYMBOLS, model=model)
         trace = reply["trace"]
         candidates = [d["id"] for d in trace.get("workbook_candidates", ())]
+        evidence = {r["position"]: r["source_id"] for r in trace.get("agent_evidence", ())}
+        workbook_searches = [
+            [evidence[p] for p in query["positions"] if p in evidence]
+            for query in trace.get("deep_agent", {}).get("source_queries", ())
+            if query["source"] == "workbook"
+        ]
         sources = [d["id"] for d in reply["sources"]]
         if target:
             row = bot.workbook.catalog[target]
@@ -76,13 +81,13 @@ def run(workbook, model=None, on_case=None):
         else:
             passed = reply["mode"] == "abstained" and not sources and bool(reply["text"].strip())
         result = dict(id=identifier, group=group, target=target, passed=passed, mode=reply["mode"],
-                      source_ids=sources, candidates=candidates[:8],
+                      source_ids=sources, candidates=candidates[:8], agent_workbook_searches=workbook_searches,
                       graph_nodes=trace["graph_nodes"], retriever=trace.get("workbook_retriever"),
                       reranked=any(c.get("passage_logit") is not None for c in trace.get("workbook_candidates", ())),
                       citation_checks=trace.get("citation_checks", []), deep_agent=trace.get("deep_agent", {}),
                       fallback=trace.get("fallback_reason"))
         if target:
-            result["target_in_top8"] = target in candidates[:8]
+            result["target_in_top8"] = target in candidates[:8] or any(target in batch[:8] for batch in workbook_searches)
             result["single_target"] = sources == [target]
         rows.append(result)
         if on_case is not None:

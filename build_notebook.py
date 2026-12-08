@@ -41,7 +41,7 @@ def build(path):
 
         **CSYE 7380 · GenAI final project** &nbsp; | &nbsp; Fundamentals and retrieval-augmented Q&A
 
-        In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update. The saved dashboard shows the default result before a kernel starts.
+        In JupyterLab, choose **Run → Run All Cells**, then open [the stock desk](#stock-desk). Start with Apple’s operating margin in **Analyst chat**, follow its source back to the table, and change the peer group in **Stock screen** to see the clusters update.
 
         The notebook contains the application, course snapshot, attributed readings and regression suite. Install the package versions in the accompanying requirements.txt. The default evidence mode runs offline. The desk first checks the course project's scratch copy at `data/Peter Lynch Data.xlsx`. For a local demo, place the updated `Peter Lynch Data (1).xlsx` beside the notebook. The older filename `Peter Lynch Data.xlsx` also works. Use **Analyst chat → Load Q&A Excel** to choose a workbook for this session.
 
@@ -73,7 +73,7 @@ def build(path):
         desk_dir = Path(_desk_session.name)
         sys.path.insert(0, str(desk_dir))
         for module in ("market", "assistant_engine", "ui", "test_market", "test_assistant", "test_ui",
-                       "desk_evidence", "lynch_graph", "lynch_deep_agent", "workbook_semantic", "test_lynch_graph", "test_deep_agent", "fva_parallel", "harness_eval", "model_replay", "workbook_eval", "graph_eval", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_workbook_semantic", "test_notes", "test_workbook"):
+                       "desk_evidence", "agent_sources", "test_agent_sources", "lynch_graph", "lynch_deep_agent", "workbook_semantic", "test_lynch_graph", "test_deep_agent", "fva_parallel", "harness_eval", "model_replay", "workbook_eval", "graph_eval", "workbook_index", "workbook_evidence", "workbook_schema", "test_workbook_schema", "test_workbook_semantic", "test_notes", "test_workbook"):
             sys.modules.pop(module, None)
 
         @register_cell_magic
@@ -97,9 +97,9 @@ def build(path):
         """),
         include("market.py"),
         markdown("""
-        **Retrieval and verification.** The financial verification workflow runs intake, reading, evidence checks and publication through LangGraph. The offline mode retrieves evidence directly. In **Deep Agent · Local Ollama** mode the model calls `lookup_evidence` and `select_evidence`. Selected positions must refer to the returned passages. Open the trace under an answer to inspect the nodes and tool calls. Each selected passage is checked against the original source. The course workbook, snapshot and reading notes serve different kinds of questions.
+        **Retrieval and verification.** The financial verification workflow runs intake, reading, evidence checks and publication through LangGraph. The offline mode retrieves evidence directly. In **Deep Agent · Local Ollama** mode the model plans subqueries, chooses the portfolio, readings or workbook, and can change its search after inspecting results. Its calculator uses the values and units from evidence it has already read. Each published claim cites positions from the current turn. Open the trace under an answer to inspect the nodes and tool calls. Each selected passage is checked against the original source. The course workbook, snapshot and reading notes serve different kinds of questions.
         """),
-        include("desk_evidence.py"),
+        include("desk_evidence.py"), include("agent_sources.py"),
         include("fva_parallel.py"),
         include("lynch_graph.py"),
         include("lynch_deep_agent.py"),
@@ -152,12 +152,12 @@ def build(path):
         Run these cells after changing a source note, screening rule or UI control. The checks exercise numeric values and units, cluster labels, missing-data handling, stock selection, citations, model failures and widget state. The model transport contract tests use controlled responses and run without network access.
         """),
         include("test_market.py"), include("test_assistant.py"), include("test_ui.py"), include("test_workbook.py"),
-        include("test_workbook_schema.py"), include("test_workbook_semantic.py"), include("test_notes.py"), include("test_deep_agent.py"), include("test_lynch_graph.py"),
+        include("test_workbook_schema.py"), include("test_workbook_semantic.py"), include("test_notes.py"), include("test_deep_agent.py"), include("test_lynch_graph.py"), include("test_agent_sources.py"),
         code("""
         import unittest
-        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph
+        import test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph, test_agent_sources
         suites = [unittest.defaultTestLoader.loadTestsFromModule(m)
-                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph)]
+                  for m in (test_market, test_assistant, test_ui, test_workbook, test_workbook_schema, test_workbook_semantic, test_notes, test_deep_agent, test_lynch_graph, test_agent_sources)]
         # Async regression cases own their event loop; the IPython kernel has its own.
         from concurrent.futures import ThreadPoolExecutor
         runner = unittest.TextTestRunner(stream=sys.stdout, verbosity=1)
@@ -168,7 +168,7 @@ def build(path):
         markdown("""
         ### What does the harness change?
 
-        **Paired publication checks.** In both arms the question, evidence and model proposal are identical. The baseline renders the requested evidence IDs directly. The production harness verifies the plan and binds required facts before publication. The replay below includes ordinary proposals and deliberate faults, which are reported separately.
+        **Paired publication checks.** In both arms the question, evidence and model proposal are identical. The baseline renders the requested evidence IDs directly. The offline publication check verifies the fixed plan and its required facts. The live agent can build a different evidence packet. The replay below includes ordinary proposals and deliberate faults, which are reported separately.
         """),
         include("workbook_eval.py"),
         include("graph_eval.py"),
@@ -207,23 +207,6 @@ def build(path):
         ```
         """),
     ]
-    receipt_path = ROOT / "validation_summary.json"
-    if receipt_path.exists():
-        check = json.loads(receipt_path.read_text())
-        if all((ROOT / filename).is_file() and hashlib.sha256((ROOT / filename).read_bytes()).hexdigest() == fingerprint
-               for filename, fingerprint in check["paired_source_sha256"].items()):
-            sections.append(markdown(f"""
-            ### Measured result on the registered questions
-
-            On job `{check['job_id']}`, the local `{check['model']}` model produced a plan for
-            **{check['paired']}/{check['registered']}** registered questions. Scored on the required
-            fact or definition plus its citation, direct rendering passed **{check['bare_correct']}/{check['registered']}**
-            and the harness passed **{check['harness_correct']}/{check['registered']}**.
-            The harness used verified extractive fallback on **{check['fallbacks']}** cases.
-            Each pair shared one snapshot, one retrieval result, and one actual model proposal.
-            These are development checks on eight English questions in one teaching snapshot.
-            They measure the publication step and give no estimate of open-ended chat or investment performance.
-            """))
     doc = {"nbformat": 4, "nbformat_minor": 5, "cells": sections, "metadata": {
         "kernelspec": {"name": "python3", "display_name": "Python 3 (ipykernel)", "language": "python"},
         "language_info": {"name": "python"},

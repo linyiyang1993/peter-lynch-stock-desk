@@ -50,7 +50,7 @@ def _covered(text, expected):
 
 
 def run(model="qwen2.5:0.5b", on_case=None):
-    """Invoke Ollama once per case. Call on_case(row) after each result."""
+    """Invoke the local agent for each case. Call on_case(row) after each result."""
     frame = load_snapshot()
     stocks = stock_evidence(frame, screen(frame, DEFAULT_SYMBOLS))
     bot = LynchAssistant()
@@ -75,5 +75,5 @@ def run(model="qwen2.5:0.5b", on_case=None):
             "casebook_sha256": sha256(json.dumps(CASES).encode()).hexdigest(),
             "bare_correct": sum(r["bare_correct"] for r in results),
             "harness_correct": sum(r["harness_correct"] for r in results),
-            "service_failures": [r["id"] for r in results if not r["paired"]],
+            "service_failures": [r["id"] for r in results if r["answer"]["trace"].get("deep_agent", {}).get("service_failure")],
             "results": results}
